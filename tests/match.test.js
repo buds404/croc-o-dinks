@@ -23,8 +23,8 @@ test('two AIs play complete, legal games at every level', () => {
   }
 });
 
-test('a human tap returns the ball', () => {
-  const m = new Match({ home: ROSTER_STATS[0], away: ROSTER_STATS[1], difficulty: 'rookie' });
+test('with auto-follow on, a human tap returns the ball', () => {
+  const m = new Match({ home: ROSTER_STATS[0], away: ROSTER_STATS[1], difficulty: 'rookie', assist: true });
   let humanHits = 0;
   m.on((type, d) => type === 'hit' && d.human && humanHits++);
   m.start();
@@ -33,6 +33,35 @@ test('a human tap returns the ball', () => {
     if (m.state === 'rally' && m.rules.rally.lastHitter === -1 && !m.home.armed && m.canReach(m.home)) {
       m.humanShot({ kind: 'auto', aim: null });
     }
+    m.update(1 / 60);
+  }
+  assert.ok(humanHits >= 3, `human hit ${humanHits} times`);
+});
+
+test('with manual movement, the player only moves when steered, and steering works', () => {
+  const m = new Match({ home: ROSTER_STATS[0], away: ROSTER_STATS[1], difficulty: 'rookie' });
+  let humanHits = 0;
+  m.on((type, d) => type === 'hit' && d.human && humanHits++);
+  m.start();
+  m.humanShot({ kind: 'auto', aim: null }); // too early to serve: ignored
+  for (let i = 0; i < 60; i++) m.update(1 / 60);
+  m.humanShot({ kind: 'auto', aim: null });
+  const x0 = m.home.x;
+  const z0 = m.home.z;
+  for (let i = 0; i < 30; i++) m.update(1 / 60);
+  assert.equal(m.home.x, x0, 'no auto-follow without input');
+  assert.equal(m.home.z, z0);
+  for (let i = 0; i < 60 * 30; i++) {
+    if (m.state === 'serve' && m.rules.server === 1 && m.stateT > 0.5) m.humanShot({ kind: 'auto', aim: null });
+    if (m.state === 'rally' && m.rules.rally.lastHitter === -1) {
+      const plan = m.planIntercept(m.home);
+      if (plan) {
+        const dx = plan.x - m.home.x;
+        const dz = plan.z - m.home.z;
+        m.setManualMove(Math.hypot(dx, dz) > 0.15 ? { x: dx, z: dz } : null);
+      }
+      if (!m.home.armed && m.canReach(m.home)) m.humanShot({ kind: 'auto', aim: null });
+    } else m.setManualMove(null);
     m.update(1 / 60);
   }
   assert.ok(humanHits >= 3, `human hit ${humanHits} times`);

@@ -9,16 +9,18 @@ export const DIFFICULTY = {
 };
 
 const STEP = 1 / 120;
-const ARM_WINDOW = 0.85; // how long a swipe stays "armed" waiting for the ball
-const GOOD_TIMING = 0.42;
+const ARM_WINDOW = 1.0; // how long a swipe stays "armed" waiting for the ball
+const HUMAN_REACH_BONUS = 0.4; // a forgiving hitbox for the person playing
+const WINDUP_TIME = 0.38; // start the backswing this long before contact
+const GOOD_TIMING = 0.5;
 const HIT_MIN_Y = 0.06;
-const HIT_MAX_Y = 2.0;
+const HIT_MAX_Y = 2.3;
 
 /** Turns a 1-5 stat into gameplay numbers. */
 function derive(stats) {
   return {
     speed: 3.7 + (stats.speed - 3) * 0.42,
-    reach: 0.92 + (stats.reach - 3) * 0.1,
+    reach: 1.0 + (stats.reach - 3) * 0.1,
     pace: 13.5 + (stats.power - 3) * 1.6, // horizontal speed of a drive, m/s
     accuracy: 1.15 - (stats.control - 3) * 0.17, // error multiplier
     touch: 1 + (stats.control - 3) * 0.08,
@@ -55,7 +57,8 @@ class Player {
  * and the AI. Rendering and sound listen to the events it emits.
  */
 export class Match {
-  constructor({ home, away, difficulty = 'pro', target = 11, firstServer = SIDE.HOME, demo = false }) {
+  constructor({ home, away, difficulty = 'pro', target = 11, firstServer = SIDE.HOME, demo = false, assist = false }) {
+    this.assist = assist; // auto-follow for the human player
     this.diff = DIFFICULTY[difficulty] || DIFFICULTY.pro;
     this.rules = new Rules({ target, firstServer });
     this.home = new Player(SIDE.HOME, home, { ai: demo ? this.diff : null });
@@ -101,6 +104,8 @@ export class Match {
     for (const p of this.players) {
       p.armed = null;
       p.plan = null;
+      p.nextIntent = null;
+      p.windup = null;
       p.letGo = false;
       p.vx = p.vz = 0;
     }
@@ -193,7 +198,10 @@ export class Match {
     }
 
     if (this.state === 'rally') {
-      for (const p of this.players) this.think(p);
+      for (const p of this.players) {
+        this.think(p);
+        this.updateWindup(p);
+      }
       this.tryHumanHit(false);
       this.tryAiHit();
     }
@@ -315,12 +323,17 @@ export class Match {
     if (manualActive) {
       dx = p.manual.x;
       dz = p.manual.z;
+      // Analog sticks pass a magnitude; keys are full speed.
       const l = Math.hypot(dx, dz) || 1;
-      p.vx = (dx / l) * speed;
-      p.vz = (dz / l) * speed;
-    } else if (p === this.home && this.time - p.lastManual < 0.6) {
-      p.vx *= 0.8;
-      p.vz *= 0.8;
+      const mag = Math.min(1, l);
+      const k = Math.min(1, dt * 18);
+      p.vx += ((dx / l) * speed * mag - p.vx) * k;
+      p.vz += ((dz / l) * speed * mag - p.vz) * k;
+    } else if (p === this.home && !p.ai && (!this.assist || this.time - p.lastManual < 0.6)) {
+      // Manual control: stop when the stick or keys are let go.
+      const k = Math.min(1, dt * 16);
+      p.vx += (0 - p.vx) * k;
+      p.vz += (0 - p.vz) * k;
     } else {
       dx = tx - p.x;
       dz = tz - p.z;
@@ -343,6 +356,41 @@ export class Match {
 
   // ---------------------------------------------------------------- hitting
 
+  /** Forehand (1) or backhand (-1), from where the ball is relative to the body. */
+  swingSide(p) {
+    const fh = p.side === SIDE.HOME ? 1 : -1; // paddle hand side, in world x
+    return (this.ball.p.x - p.x) * fh >= -0.15 ? 1 : -1;
+  }
+
+  /**
+   * Decides when a player should be winding up, so the animation can hold the backswing
+   * and then swing through on the exact frame of contact.
+   */
+  updateWindup(p) {
+    p.windup = null;
+    const r = this.rules;
+    const b = this.ball;
+    if (r.rally.lastHitter !== -p.side || b.netHit || p.letGo) return;
+    // Seconds until the ball reaches the player's line.
+    const dz = p.z - b.p.z;
+    const eta = Math.sign(dz) === Math.sign(b.v.z) && Math.abs(b.v.z) > 0.2 ? dz / b.v.z : 9;
+    const lateral = Math.abs(b.p.x + b.v.x * Math.max(0, eta) - p.x);
+    if (eta > WINDUP_TIME || eta < -0.3 || lateral > this.reachOf(p) + 0.8) return;
+    const mustBounce = r.rally.bounces[p.side] === 0 && !r.volleyAllowed();
+    if (mustBounce && b.p.z * p.side > 0 && eta > 0.15) return;
+    let kind = 'drive';
+    if (p.ai) {
+      if (!p.nextIntent) p.nextIntent = this.aiIntent(p);
+      kind = p.nextIntent.kind;
+    } else if (p.armed) kind = p.armed.kind;
+    p.windSide = this.swingSide(p);
+    p.windup = { side: p.windSide, kind };
+  }
+
+  reachOf(p) {
+    return p.s.reach + (p.ai ? 0 : HUMAN_REACH_BONUS);
+  }
+
   canReach(p) {
     const b = this.ball;
     const r = this.rules;
@@ -354,7 +402,7 @@ export class Match {
     const dx = b.p.x - p.x;
     const dz = (b.p.z - p.z) * -p.side; // > 0 means the ball is still in front
     const d = Math.hypot(dx, dz);
-    if (d > p.s.reach + (b.p.y > 1.3 ? 0.15 : 0)) return null;
+    if (d > this.reachOf(p) + (b.p.y > 1.3 ? 0.15 : 0)) return null;
     return { dx, dz, d, bounced };
   }
 
@@ -364,7 +412,7 @@ export class Match {
     const age = this.time - me.armed.at;
     if (age > ARM_WINDOW) {
       me.armed = null;
-      me.rigSwing = { side: 1, kind: 'whiff' };
+      me.rigSwing = { side: me.windSide || 1, kind: 'whiff' };
       this.emit('whiff', {});
       return;
     }
@@ -374,9 +422,9 @@ export class Match {
     const steering = this.time - me.lastManual < 0.6;
     if (!reach.bounced && me.inKitchen && !steering) return;
     // Wait for the sweet spot: ball beside us, or about to get away.
-    const ripe = reach.dz < 0.3 || this.ball.p.y < 0.2 || (reach.d > me.s.reach * 0.85 && reach.dz < 0.6);
+    const ripe = reach.dz < 0.3 || this.ball.p.y < 0.2 || (reach.d > this.reachOf(me) * 0.85 && reach.dz < 0.6);
     if (!ripe && !fromInput) return;
-    if (!ripe && fromInput && reach.dz > 0.9) return;
+    if (!ripe && fromInput && reach.dz > 1.1) return;
     let quality = age <= GOOD_TIMING ? 1 : 0.65;
     let timing = age <= GOOD_TIMING ? 'perfect' : 'early';
     if (reach.dz < -0.25) {
@@ -396,7 +444,8 @@ export class Match {
       if (!reach.bounced && p.inKitchen) continue; // never volley from the kitchen
       const ripe = reach.dz < 0.25 || this.ball.p.y < 0.22 || (reach.d > p.s.reach * 0.85 && reach.dz < 0.6);
       if (!ripe) continue;
-      this.strike(p, this.aiIntent(p), 1, 'ai', reach);
+      this.strike(p, p.nextIntent || this.aiIntent(p), 1, 'ai', reach);
+      p.nextIntent = null;
     }
   }
 
@@ -495,7 +544,7 @@ export class Match {
     v.x += gauss() * wobble;
 
     const fault = r.onHit(side, { bounced: reach ? reach.bounced : true, feetInKitchen: p.inKitchen });
-    p.rigSwing = { side: (b.p.x - p.x) * (side === SIDE.HOME ? 1 : -1) >= 0 ? 1 : -1, kind };
+    p.rigSwing = { side: this.swingSide(p), kind, dx: b.p.x - p.x };
     if (kind === 'dink') this.stats.dinks += p === this.home ? 1 : 0;
     if (kind === 'drive') this.stats.drives += p === this.home ? 1 : 0;
     this.launch(p, v, kind, quality, timing);
@@ -517,7 +566,11 @@ export class Match {
     const speed = Math.hypot(v.x, v.y, v.z);
     const land = this.path.find((s) => s.bounces >= 1);
     this.emit('hit', { side: p.side, kind, quality, timing, speed, human: p === this.home, land: land ? land.p : null, x: b.p.x, y: b.p.y, z: b.p.z });
-    for (const q of this.players) q.plan = null;
+    for (const q of this.players) {
+      q.plan = null;
+      q.nextIntent = null;
+      q.windup = null;
+    }
   }
 
   // ---------------------------------------------------------------- points

@@ -32,6 +32,80 @@ export class Screens {
     return b;
   }
 
+  settingsButton(onClick) {
+    return h('button', { class: 'icon-btn', 'aria-label': 'Settings', title: 'Settings', onclick: onClick }, icon(ICONS.gear));
+  }
+
+  /** Settings panel. Changes apply right away through onChange(next). */
+  settings({ values, onChange, onClose, onHowTo }) {
+    const v = { ...values };
+    const set = (k, val) => {
+      v[k] = val;
+      onChange({ ...v });
+      paint();
+    };
+    const chips = (key, items) => {
+      const g = h(
+        'div',
+        { class: 'chips', role: 'group' },
+        items.map(([val, label]) => {
+          const b = h('button', { class: 'chip', 'data-k': key, 'data-v': String(val), 'aria-pressed': 'false' }, label);
+          b.addEventListener('click', () => {
+            this.sound.ui();
+            set(key, val);
+          });
+          return b;
+        }),
+      );
+      return g;
+    };
+    const out = h('output', {}, `${v.volume}`);
+    const slider = h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(v.volume), 'aria-label': 'Volume' });
+    slider.addEventListener('input', () => {
+      v.volume = Number(slider.value);
+      out.textContent = String(v.volume);
+      onChange({ ...v });
+    });
+    slider.addEventListener('change', () => this.sound.ui());
+    const row = (label, sub, control) => [h('div', { class: 'label' }, label, sub ? h('small', {}, sub) : null), control];
+    const grid = h(
+      'div',
+      { class: 'settings' },
+      ...row('Volume', null, h('div', { class: 'range' }, slider, out)),
+      ...row('Crowd sounds', 'Cheers, ribbits and groans', chips('crowdSounds', [[true, 'On'], [false, 'Off']])),
+      ...row('Umpire voice', 'Calls the score out loud', chips('umpire', [[true, 'On'], [false, 'Off']])),
+      ...row('Crowd', 'How much the stands bounce and cheer', chips('crowd', [['off', 'Still'], ['calm', 'Calm'], ['lively', 'Lively']])),
+      ...row('Movement', 'Manual: you steer. Auto: runs to the ball', chips('movement', [['manual', 'Manual'], ['auto', 'Auto-follow']])),
+      ...row('Opponent', null, chips('difficulty', Object.entries(DIFFICULTY).map(([k, d]) => [k, d.label]))),
+      ...row('Trash talk', 'Quick-chat taunts, and your opponent talks back', chips('talk', [[true, 'On'], [false, 'Off']])),
+      ...row('Landing guide', 'A ring shows where the ball will land', chips('marker', [[true, 'On'], [false, 'Off']])),
+      ...row('Camera shake', null, chips('shake', [[true, 'On'], [false, 'Off']])),
+    );
+    const paint = () => {
+      for (const b of grid.querySelectorAll('.chip')) {
+        const on = String(v[b.dataset.k]) === b.dataset.v;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+    };
+    paint();
+    const panel = h(
+      'div',
+      { class: 'panel settings-panel', role: 'dialog', 'aria-label': 'Settings' },
+      h('h2', {}, 'Settings'),
+      grid,
+      h(
+        'div',
+        { class: 'center-row' },
+        h('button', { class: 'btn ghost', onclick: onHowTo }, 'Controls'),
+        h('button', { class: 'btn coral', onclick: onClose }, 'Done'),
+      ),
+    );
+    const wrap = h('div', { class: 'screen dim' }, panel);
+    this.root.append(wrap);
+    return wrap;
+  }
+
   fullscreenButton() {
     if (!document.fullscreenEnabled) return null;
     return h(
@@ -51,7 +125,7 @@ export class Screens {
 
   // ------------------------------------------------------------- title
 
-  title({ onPlay, onHowTo }) {
+  title({ onPlay, onHowTo, onSettings }) {
     this.clear();
     const logo = h(
       'div',
@@ -65,7 +139,7 @@ export class Screens {
       h('button', { class: 'btn big coral', onclick: onPlay }, 'Play'),
       h('div', { class: 'row' }, h('button', { class: 'btn ghost', onclick: onHowTo }, 'How to play')),
     );
-    const corner = h('div', { class: 'corner' }, this.fullscreenButton(), this.soundButton());
+    const corner = h('div', { class: 'corner' }, this.fullscreenButton(), this.soundButton(), this.settingsButton(onSettings));
     const note = h('div', { class: 'footer-note' }, isTouch() ? 'Tip: add to your home screen for full-screen play' : 'Best with sound on');
     this.root.append(h('div', { class: 'screen title' }, logo, menu, corner, note));
   }
@@ -78,7 +152,7 @@ export class Screens {
       'div',
       { class: 'panel', role: 'dialog', 'aria-label': 'How to play' },
       h('h2', {}, 'How to play'),
-      h('p', { class: 'sub' }, 'Your croc or gator runs to the ball. You time and pick the shot.'),
+      h('p', { class: 'sub' }, 'Move into position, then time and pick your shot as the ball arrives.'),
       h(
         'div',
         { class: 'howto' },
@@ -89,6 +163,7 @@ export class Screens {
           h(
             'ul',
             {},
+            h('li', {}, h('b', {}, 'Drag on the left side'), ' of a touch screen to move'),
             h('li', {}, h('b', {}, 'Tap'), ' as the ball arrives: a smart shot'),
             h('li', {}, h('b', {}, 'Gentle swipe up'), ': soft dink'),
             h('li', {}, h('b', {}, 'Fast swipe up'), ': hard drive'),
@@ -103,10 +178,11 @@ export class Screens {
           h(
             'ul',
             {},
-            h('li', {}, h('kbd', {}, 'W A S D'), ' or ', h('kbd', {}, 'arrows'), ': move (optional)'),
+            h('li', {}, h('kbd', {}, 'W A S D'), ' or ', h('kbd', {}, 'arrows'), ': move'),
             h('li', {}, h('kbd', {}, 'Space'), ': smart shot'),
             h('li', {}, h('kbd', {}, 'J'), ' dink, ', h('kbd', {}, 'K'), ' drive, ', h('kbd', {}, 'L'), ' lob'),
             h('li', {}, 'Hold ', h('kbd', {}, 'A'), ' or ', h('kbd', {}, 'D'), ' while hitting to aim'),
+            h('li', {}, h('kbd', {}, 'T'), ' trash talk, then ', h('kbd', {}, '1'), '-', h('kbd', {}, '6'), ' to pick a line'),
             h('li', {}, h('kbd', {}, 'Esc'), ' pause, ', h('kbd', {}, 'M'), ' mute'),
           ),
         ),
@@ -114,7 +190,13 @@ export class Screens {
           'section',
           {},
           h('h3', {}, 'Timing'),
-          h('ul', {}, h('li', {}, 'Hit when the ball reaches the ring at your feet.'), h('li', {}, 'Too early or too late and your shot gets wobbly.')),
+          h(
+            'ul',
+            {},
+            h('li', {}, 'Get the ball inside the ring around your feet. It turns green when you can hit.'),
+            h('li', {}, 'You can swing a little early: your player waits and hits at the right moment.'),
+            h('li', {}, 'Prefer not to steer? Turn on Auto-follow in Settings.'),
+          ),
         ),
         h(
           'section',
@@ -221,7 +303,7 @@ export class Screens {
 
   // ------------------------------------------------------------- HUD
 
-  showHud({ home, away, onPause }) {
+  showHud({ home, away, onPause, stickHint = false, onTaunt = null }) {
     this.clear();
     const side = (cls, def) => {
       const score = h('span', { class: 'sb-score' }, '0');
@@ -242,9 +324,36 @@ export class Screens {
     const board = h('div', { class: 'scoreboard', role: 'status', 'aria-live': 'polite' }, H.el, h('div', { class: 'sb-mid' }, 'SCORE', call), A.el);
     const hint = h('div', { class: 'hint' });
     const pause = h('button', { class: 'icon-btn', 'aria-label': 'Pause', title: 'Pause (Esc)', onclick: onPause }, icon(ICONS.pause));
-    const layer = h('div', { class: 'hud' }, board, h('div', { class: 'corner' }, pause), hint);
+    const ghost = stickHint ? h('div', { class: 'stick-ghost' }, 'Drag here', h('br'), 'to move') : null;
+    const taunt = onTaunt
+      ? h('button', { class: 'icon-btn taunt-btn', 'aria-label': 'Trash talk', title: 'Trash talk (T)', onclick: onTaunt }, icon(ICONS.chat))
+      : null;
+    const layer = h('div', { class: 'hud' }, board, h('div', { class: 'corner' }, pause), hint, ghost, taunt);
+    if (ghost) setTimeout(() => ghost.classList.add('hide'), 6000);
     this.root.append(layer);
     this.hud = { layer, H, A, call, hint, last: { [SIDE.HOME]: 0, [SIDE.AWAY]: 0 } };
+  }
+
+  /** Quick-chat menu. Returns the element so the caller can close it. */
+  tauntMenu(lines, onPick) {
+    if (!this.hud) return null;
+    const menu = h(
+      'div',
+      { class: 'taunt-menu', role: 'menu' },
+      lines.map((l, i) =>
+        h('button', { role: 'menuitem', onclick: () => onPick(l.text) }, h('kbd', {}, String(i + 1)), l.text),
+      ),
+    );
+    this.hud.layer.append(menu);
+    return menu;
+  }
+
+  /** A speech bubble; the caller moves it to follow the speaker. */
+  bubble(text, cls) {
+    if (!this.hud) return null;
+    const el = h('div', { class: `bubble ${cls}` }, text);
+    this.hud.layer.append(el);
+    return el;
   }
 
   updateScore(score, server, callText) {
@@ -296,7 +405,7 @@ export class Screens {
 
   // ------------------------------------------------------------- pause & results
 
-  pause({ onResume, onRestart, onQuit, onHowTo }) {
+  pause({ onResume, onRestart, onQuit, onHowTo, onSettings }) {
     const wrap = h(
       'div',
       { class: 'screen dim' },
@@ -308,7 +417,8 @@ export class Screens {
           'div',
           { class: 'center-row', style: { flexDirection: 'column', alignItems: 'stretch' } },
           h('button', { class: 'btn coral', onclick: onResume }, 'Resume'),
-          h('button', { class: 'btn', onclick: onHowTo }, 'How to play'),
+          h('button', { class: 'btn', onclick: onSettings }, 'Settings'),
+          h('button', { class: 'btn ghost', onclick: onHowTo }, 'How to play'),
           h('button', { class: 'btn ghost', onclick: onRestart }, 'Restart game'),
           h('button', { class: 'btn ghost', onclick: onQuit }, 'Quit to menu'),
         ),

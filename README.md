@@ -17,7 +17,7 @@ Plays on phones (touch and swipe) and on desktop (keyboard and mouse). Add it to
 
 ### Controls
 
-Your player runs to the ball for you. You pick the shot and time it.
+You move your player, then pick and time the shot. On a touch screen, drag anywhere on the left side to steer with an on-screen stick, and tap or swipe on the right to hit. If you'd rather not steer, turn on **Auto-follow** in Settings.
 
 | Touch or mouse | Keyboard | Shot |
 | --- | --- | --- |
@@ -27,9 +27,19 @@ Your player runs to the ball for you. You pick the shot and time it.
 | Swipe down | `L` | Lob |
 | Swipe left or right | Hold `A` / `D` while hitting | Aim |
 
-On desktop you can also steer with `W A S D` or the arrow keys. `Esc` pauses and `M` mutes.
+On desktop you move with `W A S D` or the arrow keys. `T` opens trash talk (then `1`-`6` to pick a line), `Esc` pauses and `M` mutes.
 
-Hit when the ball reaches the ring at your feet. Swipe too early or too late and the shot gets wobbly.
+The ring around your feet turns green when the ball is in reach. You can swing a little early: your player holds the backswing and hits at the right moment. Swing far too early or late and the shot gets wobbly.
+
+### Trash talk
+
+Tap the chat button (or press `T`) for quick-chat taunts like "See you later, alligator!". Your opponent always answers back in their own voice, and chimes in after some points too. All lines are family-friendly, and you can turn it off in Settings.
+
+### Settings
+
+Volume, crowd sounds, an umpire voice that calls the score, how lively the crowd is, manual or auto-follow movement, opponent level, trash talk, the landing guide, and camera shake. Settings are saved in your browser.
+
+The umpire voice uses your device's built-in speech and only on-device voices, so nothing is sent anywhere.
 
 ### Real pickleball rules
 
