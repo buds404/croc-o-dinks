@@ -34,13 +34,29 @@ export function buildBallView(scene) {
   shadow.rotation.x = -Math.PI / 2;
   scene.add(shadow);
 
-  const marker = new THREE.Mesh(
-    new THREE.RingGeometry(0.16, 0.22, 28),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false }),
+  // Landing guide: a bold ring with a soft fill. It sits clearly above the court
+  // surface (which is itself pulled forward with polygon offset), so it never hides under it.
+  const markerMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -8,
+    polygonOffsetUnits: -8,
+  });
+  const marker = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.32, 32), markerMat);
+  const markerFill = new THREE.Mesh(
+    new THREE.CircleGeometry(0.22, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }),
   );
+  marker.add(markerFill);
   marker.rotation.x = -Math.PI / 2;
+  marker.renderOrder = 3;
+  markerFill.renderOrder = 3;
   marker.visible = false;
   scene.add(marker);
+  let markerT = 0;
 
   // Trail of fading puffs.
   const N = 14;
@@ -95,9 +111,11 @@ export function buildBallView(scene) {
       trail.visible = v && trail.visible;
     },
     showMarker(x, z, color = 0xffffff) {
+      if (!marker.visible) markerT = 0;
       marker.visible = true;
-      marker.position.set(x, 0.015, z);
+      marker.position.set(x, 0.04, z);
       marker.material.color.set(color);
+      markerFill.material.color.set(color);
     },
     hideMarker() {
       marker.visible = false;
@@ -123,7 +141,12 @@ export function buildBallView(scene) {
           puffs.splice(i, 1);
         }
       }
-      marker.rotation.z += dt * 2;
+      if (marker.visible) {
+        // Pop in, then breathe gently so it's easy to spot.
+        markerT += dt;
+        const pop = Math.min(1, markerT / 0.15);
+        marker.scale.setScalar(pop * (1 + Math.sin(markerT * 9) * 0.08));
+      }
     },
   };
 }

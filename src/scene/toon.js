@@ -29,6 +29,14 @@ function strip(o) {
   return rest;
 }
 
+let vcMat = null;
+
+/** One white toon material that takes its colors from the geometry (for baked meshes). */
+export function toonVertexColors() {
+  if (!vcMat) vcMat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: gradientMap() });
+  return vcMat;
+}
+
 const outlineMat = new THREE.MeshBasicMaterial({ color: 0x1d2a1f, side: THREE.BackSide });
 
 /** Inverted-hull outline: a slightly larger black back-face copy of the mesh. */

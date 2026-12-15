@@ -3,8 +3,8 @@ import { predictPath, solveShot, stepBall } from './physics.js';
 import { Rules } from './rules.js';
 
 export const DIFFICULTY = {
-  rookie: { label: 'Rookie', reaction: 0.34, speed: 0.82, error: 0.6, smart: 0.35, readsOut: 0.35, pace: 0.86 },
-  pro: { label: 'Pro', reaction: 0.22, speed: 0.95, error: 0.4, smart: 0.65, readsOut: 0.75, pace: 0.95 },
+  rookie: { label: 'Rookie', reaction: 0.34, speed: 0.85, error: 0.6, smart: 0.35, readsOut: 0.35, pace: 0.8 },
+  pro: { label: 'Pro', reaction: 0.22, speed: 0.95, error: 0.4, smart: 0.65, readsOut: 0.75, pace: 0.9 },
   king: { label: 'Swamp King', reaction: 0.12, speed: 1.05, error: 0.27, smart: 0.92, readsOut: 0.95, pace: 1 },
 };
 
@@ -19,9 +19,9 @@ const HIT_MAX_Y = 2.3;
 /** Turns a 1-5 stat into gameplay numbers. */
 function derive(stats) {
   return {
-    speed: 3.7 + (stats.speed - 3) * 0.42,
+    speed: 4.9 + (stats.speed - 3) * 0.45, // top footspeed, m/s
     reach: 1.0 + (stats.reach - 3) * 0.1,
-    pace: 13.5 + (stats.power - 3) * 1.6, // horizontal speed of a drive, m/s
+    pace: 10.8 + (stats.power - 3) * 1.2, // horizontal speed of a drive, m/s (kept readable)
     accuracy: 1.15 - (stats.control - 3) * 0.17, // error multiplier
     touch: 1 + (stats.control - 3) * 0.08,
   };
@@ -143,7 +143,7 @@ export class Match {
     const target = { x: x + rand(-err, err), z: z + rand(-err, err) * 0.8 };
     const from = { ...this.ball.p, y: 0.55 };
     this.ball.p = from;
-    const { v } = solveShot(from, target, 1.25 - power * 0.15, 0.25);
+    const { v } = solveShot(from, target, 1.4 - power * 0.15, 0.25);
     this.launch(server, v, 'serve', 1);
   }
 
@@ -326,12 +326,13 @@ export class Match {
       // Analog sticks pass a magnitude; keys are full speed.
       const l = Math.hypot(dx, dz) || 1;
       const mag = Math.min(1, l);
-      const k = Math.min(1, dt * 18);
+      // Snappy: reach full speed in about a tenth of a second.
+      const k = Math.min(1, dt * 24);
       p.vx += ((dx / l) * speed * mag - p.vx) * k;
       p.vz += ((dz / l) * speed * mag - p.vz) * k;
     } else if (p === this.home && !p.ai && (!this.assist || this.time - p.lastManual < 0.6)) {
       // Manual control: stop when the stick or keys are let go.
-      const k = Math.min(1, dt * 16);
+      const k = Math.min(1, dt * 22);
       p.vx += (0 - p.vx) * k;
       p.vz += (0 - p.vz) * k;
     } else {
@@ -512,7 +513,7 @@ export class Match {
       T /= p.s.touch;
     } else if (kind === 'lob') {
       target = { x: toX(aim, 2.3), z: dir * rand(5.4, 6.4) };
-      T = 2.0;
+      T = 2.2;
       clearance = 1.4;
     } else {
       // Drive: deep and fast. High balls near the net get put away downwards.

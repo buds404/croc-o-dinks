@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   build: {
-    target: 'es2020',
+    target: 'es2022', // top-level await for the staged loading screen
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
