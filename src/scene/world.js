@@ -268,7 +268,10 @@ function buildLilyPads(scene, r, updaters) {
   padGeo.rotateX(-Math.PI / 2);
   const mats = [toon(0x5c9e3f), toon(0x6fb04a), toon(0x4f8a3a)];
   const flowerPetal = new THREE.ConeGeometry(0.12, 0.28, 5);
-  const pads = [];
+  // Pads are one InstancedMesh per shade, flowers are merged: a handful of draw calls in all.
+  const spots = [];
+  const petals = { 0xff9ac1: [], 0xfff3f8: [] };
+  const centers = [];
   for (let i = 0; i < 70; i++) {
     const a = r() * Math.PI * 2;
     const d = 11 + r() * 22;
@@ -276,30 +279,54 @@ function buildLilyPads(scene, r, updaters) {
     const z = Math.sin(a) * d * 1.4;
     if (Math.abs(x) < 10.2 && Math.abs(z) < 18.5) continue;
     const s = 0.5 + r() * 0.9;
-    const m = new THREE.Mesh(padGeo, mats[i % 3]);
-    m.scale.setScalar(s);
-    m.position.set(x, -0.32, z);
-    m.rotation.y = r() * Math.PI * 2;
-    scene.add(m);
-    pads.push({ m, phase: r() * 10 });
+    spots.push({ shade: i % 3, x, z, s, rot: r() * Math.PI * 2, phase: r() * 10 });
     if (r() < 0.3) {
-      const f = new THREE.Group();
       const col = r() < 0.5 ? 0xff9ac1 : 0xfff3f8;
+      const fx = x + 0.2 * s;
+      const fz = z + 0.15 * s;
       for (let k = 0; k < 6; k++) {
-        const p = new THREE.Mesh(flowerPetal, toon(col));
-        p.rotation.z = 0.7;
-        p.rotation.y = (k / 6) * Math.PI * 2;
-        p.position.set(Math.cos((k / 6) * Math.PI * 2) * 0.08, 0.1, -Math.sin((k / 6) * Math.PI * 2) * 0.08);
-        f.add(p);
+        const ang = (k / 6) * Math.PI * 2;
+        const p = flowerPetal.clone();
+        p.applyMatrix4(
+          new THREE.Matrix4().compose(
+            new THREE.Vector3(fx + Math.cos(ang) * 0.08, -0.28 + 0.1, fz - Math.sin(ang) * 0.08),
+            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ang, 0.7)),
+            new THREE.Vector3(1, 1, 1),
+          ),
+        );
+        petals[col].push(p);
       }
-      f.add(new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), toon(0xffd23f)));
-      f.position.set(x + 0.2 * s, -0.28, z + 0.15 * s);
-      scene.add(f);
+      centers.push(new THREE.SphereGeometry(0.07, 8, 6).translate(fx, -0.28, fz));
     }
   }
-  updaters.push((t) => {
-    for (const p of pads) p.m.position.y = -0.32 + Math.sin(t * 0.8 + p.phase) * 0.02;
+  const pads = mats.map((m, shade) => {
+    const list = spots.filter((p) => p.shade === shade);
+    const inst = new THREE.InstancedMesh(padGeo, m, list.length);
+    scene.add(inst);
+    return { inst, list };
   });
+  for (const [col, list] of Object.entries(petals)) {
+    if (list.length) scene.add(new THREE.Mesh(mergeGeometries(list), toon(Number(col))));
+  }
+  if (centers.length) scene.add(new THREE.Mesh(mergeGeometries(centers), toon(0xffd23f)));
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const place = (t) => {
+    for (const { inst, list } of pads) {
+      list.forEach((p, i) => {
+        q.setFromAxisAngle(up, p.rot);
+        pos.set(p.x, -0.32 + Math.sin(t * 0.8 + p.phase) * 0.02, p.z);
+        scl.setScalar(p.s);
+        inst.setMatrixAt(i, m4.compose(pos, q, scl));
+      });
+      inst.instanceMatrix.needsUpdate = true;
+    }
+  };
+  place(0);
+  updaters.push(place);
 }
 
 function cypress(r) {
@@ -355,8 +382,10 @@ function buildTrees(scene, r) {
   }
   // A few closer trees framing the court.
   spots.push([-14, -14], [15, -10], [-15, 9], [16, 15], [-12, 24], [12, -24]);
-  for (const [x, z] of spots) {
-    const t = new THREE.Mesh(cypress(r), mat);
+  // A few tree shapes, shared by every tree: far cheaper to build than one each.
+  const shapes = [cypress(r), cypress(r), cypress(r), cypress(r)];
+  for (const [i, [x, z]] of spots.entries()) {
+    const t = new THREE.Mesh(shapes[i % shapes.length], mat);
     t.position.set(x, -0.3, z);
     t.rotation.y = r() * Math.PI * 2;
     t.scale.setScalar(0.8 + r() * 0.5);
@@ -417,22 +446,25 @@ function buildLanterns(scene, updaters) {
     scene.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.012, 4), new THREE.MeshBasicMaterial({ color: 0x2b2b2b })));
     const count = Math.round(run.a.distanceTo(run.b) / 1.3);
     for (let i = 1; i < count; i++) {
-      const pt = curve.getPoint(i / count);
-      const b = new THREE.Mesh(
-        new THREE.SphereGeometry(0.13, 10, 8),
-        new THREE.MeshBasicMaterial({ color: colors[i % colors.length] }),
-      );
-      b.position.copy(pt).add(new THREE.Vector3(0, -0.14, 0));
-      scene.add(b);
-      bulbs.push(b);
+      bulbs.push({ pos: curve.getPoint(i / count).add(new THREE.Vector3(0, -0.14, 0)), color: colors[i % colors.length] });
     }
   }
-  updaters.push((t) => {
+  // Every bulb on every string is one instanced draw call.
+  const inst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshBasicMaterial(), bulbs.length);
+  const col = new THREE.Color();
+  bulbs.forEach((b, i) => inst.setColorAt(i, col.set(b.color)));
+  scene.add(inst);
+  const m4 = new THREE.Matrix4();
+  const place = (t) => {
     for (let i = 0; i < bulbs.length; i++) {
       const s = 1 + Math.sin(t * 2 + i * 1.7) * 0.06;
-      bulbs[i].scale.setScalar(s);
+      m4.makeScale(s, s, s).setPosition(bulbs[i].pos);
+      inst.setMatrixAt(i, m4);
     }
-  });
+    inst.instanceMatrix.needsUpdate = true;
+  };
+  place(0);
+  updaters.push(place);
 }
 
 function buildFireflies(scene, r, updaters) {

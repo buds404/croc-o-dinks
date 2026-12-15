@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { toon, mesh } from './toon.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { toon, mesh, toonVertexColors } from './toon.js';
 
 /**
  * The roster. Stats run 1-5 and feed straight into gameplay:
@@ -333,7 +334,73 @@ export function buildCharacter(def) {
   const scale = def.scale || 1;
   body.scale.setScalar(scale);
 
+  bakeParts(root, [root, body, head, jaw, ...tail, ...legs, paddleArm, freeArm, paddle], [blob, ...eyes.map((e) => e.lid)]);
+
   return new CharacterRig(root, { body, head, jaw, eyes, tail, legs, paddleArm, freeArm, paddle, scale });
+}
+
+/**
+ * Collapse the dozens of small meshes on each moving part into one vertex-colored
+ * toon mesh plus one outline mesh. Same look, roughly 10x fewer draw calls,
+ * which is what makes the first frames (and phones in general) faster.
+ * `keep` meshes (blinking lids, the see-through shadow blob) stay as they are.
+ */
+function bakeParts(root, anchors, keep) {
+  const anchorSet = new Set(anchors);
+  const keepSet = new Set(keep);
+  root.updateMatrixWorld(true);
+  const buckets = new Map(anchors.map((a) => [a, { solid: [], line: [], lineMat: null }]));
+  const baked = [];
+  root.traverse((o) => {
+    if (!o.isMesh || keepSet.has(o)) return;
+    const isLine = o.material.isMeshBasicMaterial && o.material.side === THREE.BackSide;
+    if (!isLine && !o.material.isMeshToonMaterial) return;
+    let a = o.parent;
+    while (a && !anchorSet.has(a)) a = a.parent;
+    if (!a) return;
+    const rel = a.matrixWorld.clone().invert().multiply(o.matrixWorld);
+    const src = o.geometry;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', src.getAttribute('position'));
+    g.setAttribute('normal', src.getAttribute('normal'));
+    if (src.index) g.setIndex(src.index);
+    const flat = g.index ? g.toNonIndexed() : g.clone();
+    flat.applyMatrix4(rel);
+    const b = buckets.get(a);
+    if (isLine) {
+      b.line.push(flat);
+      b.lineMat = o.material;
+    } else {
+      const c = o.material.color;
+      const n = flat.getAttribute('position').count;
+      const col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+      flat.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      b.solid.push(flat);
+    }
+    baked.push(o);
+  });
+  for (const o of baked) o.parent.remove(o);
+  for (const [a, b] of buckets) {
+    if (b.solid.length) {
+      const m = new THREE.Mesh(mergeGeometries(b.solid), toonVertexColors());
+      m.castShadow = true;
+      m.userData.baked = true;
+      a.add(m);
+    }
+    if (b.line.length) {
+      const m = new THREE.Mesh(mergeGeometries(b.line), b.lineMat);
+      m.raycast = () => {};
+      m.userData.baked = true;
+      a.add(m);
+    }
+    for (const g of [...b.solid, ...b.line]) g.dispose();
+  }
+}
+
+/** Free the per-character merged geometry when a character leaves the court. */
+export function disposeCharacter(rig) {
+  rig.root.traverse((o) => o.userData.baked && o.geometry.dispose());
 }
 
 function addAccessory(def, head, body) {
@@ -487,6 +554,9 @@ export class CharacterRig {
     this.t = Math.random() * 10;
     this.runPhase = 0;
     this.speed = 0;
+    this.move = { x: 0, z: 0 }; // velocity in the model's own frame (+x its left, +z forward)
+    this.runAmt = 0; // smoothed 0..1 so starts and stops blend instead of snapping
+    this.sideAmt = 0; // smoothed 0..1, how much of the motion is a sideways shuffle
     this.windup = 0; // 0..1 how far into the backswing
     this.windTarget = 0;
     this.windSide = 1; // 1 forehand, -1 backhand
@@ -565,21 +635,34 @@ export class CharacterRig {
     const { body, head, jaw, eyes, tail, legs, paddleArm, freeArm, paddle } = this.p;
     this.t += dt;
     const t = this.t;
-    const run = Math.min(1, this.speed / 3.5);
-    this.runPhase += dt * (6 + this.speed * 3.2);
+    // Blend run and shuffle amounts so starting and stopping look natural.
+    const blend = Math.min(1, dt * 14);
+    const targetRun = Math.min(1, this.speed / 4.2);
+    this.runAmt += (targetRun - this.runAmt) * blend;
+    const lateral = this.speed > 0.2 ? Math.abs(this.move.x) / this.speed : this.sideAmt;
+    this.sideAmt += (lateral - this.sideAmt) * blend;
+    const run = this.runAmt;
+    const side = this.sideAmt;
+    const fwd = 1 - side;
+    this.runPhase += dt * (8 + this.speed * 2.6);
+    const ph = Math.sin(this.runPhase);
 
-    const bob = Math.abs(Math.sin(this.runPhase)) * 0.09 * run + Math.sin(t * 2.2) * 0.012 * (1 - run);
-    body.position.y = bob;
-    body.rotation.x = run * 0.15;
-    body.rotation.z = Math.sin(this.runPhase) * 0.07 * run;
+    // Athletic ready crouch, a quick bob, and a lean into the direction of travel.
+    const bob = Math.abs(ph) * 0.07 * run + Math.sin(t * 2.2) * 0.012 * (1 - run);
+    body.position.y = bob - 0.03 * run;
+    body.rotation.x = run * 0.12 * fwd + Math.max(-1, Math.min(1, this.move.z / 5)) * 0.08;
+    body.rotation.z = ph * 0.05 * run * fwd - Math.max(-1, Math.min(1, this.move.x / 5)) * 0.14;
 
-    legs[0].rotation.x = Math.sin(this.runPhase) * 0.9 * run;
-    legs[1].rotation.x = -Math.sin(this.runPhase) * 0.9 * run;
+    // Forward and back: a running stride. Sideways: a quick split-step shuffle.
+    const stride = ph * 0.95 * run * fwd;
+    const spread = Math.abs(ph) * 0.42 * run * side;
+    legs[0].rotation.set(stride, 0, -spread);
+    legs[1].rotation.set(-stride, 0, spread);
     // Free arm balances: forward and out a little, pumping when running.
-    freeArm.rotation.set(-0.5 - Math.sin(this.runPhase) * 0.6 * run, 0, 0.45);
+    freeArm.rotation.set(-0.5 - ph * 0.6 * run * fwd, 0, 0.45 + spread * 0.6);
 
     for (let i = 0; i < tail.length; i++) {
-      tail[i].rotation.y = Math.sin(t * 3 + i * 0.7 + this.runPhase * 0.5) * (0.12 + run * 0.1);
+      tail[i].rotation.y = Math.sin(t * 3 + i * 0.7 + this.runPhase * 0.5) * (0.12 + run * 0.1) - this.move.x * 0.03;
       tail[i].rotation.x = 0.05;
     }
 

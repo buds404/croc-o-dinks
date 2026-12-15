@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { toon, mesh } from './toon.js';
+import { toon, mesh, toonVertexColors } from './toon.js';
 
 function colored(geo, color) {
   const g = geo.index ? geo.toNonIndexed() : geo;
@@ -114,12 +114,15 @@ export function buildCrowd(scene) {
     }
     // Bunting on the front of the stand.
     const flagColors = [0xff7a59, 0x7a6cff, 0xffcf3f, 0x41d3c7];
+    // One merged mesh per stand instead of one draw call per flag.
+    const flags = [];
     for (let i = 0; i < st.len / 0.6; i++) {
-      const f = mesh(new THREE.ConeGeometry(0.16, 0.3, 3), toon(flagColors[i % 4]), { shadow: false });
-      f.rotation.x = Math.PI;
-      f.position.set(-st.len / 2 + 0.3 + i * 0.6, 0.3, 0.36);
-      g.add(f);
+      const f = colored(new THREE.ConeGeometry(0.16, 0.3, 3), flagColors[i % 4]);
+      f.rotateX(Math.PI);
+      f.translate(-st.len / 2 + 0.3 + i * 0.6, 0.3, 0.36);
+      flags.push(f);
     }
+    g.add(new THREE.Mesh(mergeGeometries(flags), toonVertexColors()));
   }
 
   const frogColors = [0x7cc84f, 0x5fb85a, 0x9ad65e, 0x4fa86b, 0xc7d94a, 0x6ec7a0];

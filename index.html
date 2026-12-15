@@ -15,11 +15,87 @@
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <title>Croc-o-Dinks</title>
+    <style>
+      /* Loading screen: inline so it paints before any other file arrives. */
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: linear-gradient(#ffd6a0, #ffa98a 55%, #2f7f78 55.2%, #1f6f63);
+        font-family: ui-rounded, 'Trebuchet MS', system-ui, sans-serif;
+        color: #1d2a1f;
+        transition: opacity 0.45s ease;
+      }
+      #boot.done {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #boot .boot-title {
+        font-size: clamp(44px, 11vmin, 96px);
+        font-weight: 900;
+        color: #fff6e0;
+        -webkit-text-stroke: 0.08em #1d2a1f;
+        paint-order: stroke fill;
+        transform: rotate(-3deg);
+        letter-spacing: 0.01em;
+      }
+      #boot .boot-title span {
+        color: #ffcf3f;
+      }
+      #boot .boot-ball {
+        width: 54px;
+        height: 54px;
+        border-radius: 50%;
+        border: 4px solid #1d2a1f;
+        background: radial-gradient(circle at 30% 30%, #c4d62d 0 8%, transparent 9%), radial-gradient(circle at 68% 42%, #c4d62d 0 8%, transparent 9%),
+          radial-gradient(circle at 45% 72%, #c4d62d 0 8%, transparent 9%), radial-gradient(circle at 35% 35%, #fbff8a, #e3f53a 60%, #c5d82a);
+        animation: boot-bounce 0.7s cubic-bezier(0.3, 0, 0.7, 1) infinite alternate;
+      }
+      @keyframes boot-bounce {
+        from {
+          transform: translateY(-26px);
+        }
+        to {
+          transform: translateY(6px) scale(1.08, 0.92);
+        }
+      }
+      #boot .boot-bar {
+        width: min(280px, 70vw);
+        height: 16px;
+        border: 3px solid #1d2a1f;
+        border-radius: 99px;
+        background: #fff6e0;
+        overflow: hidden;
+      }
+      #boot .boot-bar i {
+        display: block;
+        height: 100%;
+        width: calc(var(--p, 0.1) * 100%);
+        background: #ff7a59;
+        transition: width 0.3s ease;
+      }
+      #boot .boot-label {
+        font-weight: 700;
+        color: #fff6e0;
+        text-shadow: 0 2px 0 #1d2a1f;
+      }
+    </style>
   </head>
   <body>
     <canvas id="scene" aria-label="Croc-o-Dinks game court"></canvas>
     <div id="touch" aria-hidden="true"></div>
     <div id="ui"></div>
+    <div id="boot" role="status" aria-live="polite" style="--p: 0.12">
+      <div class="boot-title">Croc-o-<span>Dinks</span></div>
+      <div class="boot-ball" aria-hidden="true"></div>
+      <div class="boot-bar" aria-hidden="true"><i></i></div>
+      <div class="boot-label">Loading...</div>
+    </div>
     <noscript>Croc-o-Dinks needs JavaScript to play.</noscript>
     <script type="module" src="/src/main.js"></script>
   </body>

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { buildWorld } from './scene/world.js';
 import { buildCrowd } from './scene/crowd.js';
 import { buildBallView } from './scene/ball.js';
-import { ROSTER, buildCharacter, getCharacter } from './scene/characters.js';
+import { ROSTER, buildCharacter, getCharacter, disposeCharacter } from './scene/characters.js';
 import { Match } from './game/match.js';
 import { SIDE, clamp, lerp } from './game/constants.js';
 import { Sound } from './audio.js';
@@ -15,6 +15,21 @@ import { Screens } from './ui/screens.js';
 import { makePortraits } from './scene/portraits.js';
 import { CROWD_LEVELS, loadSettings, saveSettings } from './settings.js';
 import { lineFor, playerLines } from './game/talk.js';
+
+performance.mark('cod:js');
+
+// The loading screen lives in index.html so it shows before any JavaScript arrives.
+const boot = document.getElementById('boot');
+function bootProgress(fraction, label) {
+  boot?.style.setProperty('--p', String(fraction));
+  const l = boot?.querySelector('.boot-label');
+  if (l && label) l.textContent = label;
+}
+// Lets the browser paint the loading screen between the heavy steps.
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+
+bootProgress(0.3, 'Building the bayou...');
+await nextFrame();
 
 const canvas = document.getElementById('scene');
 const touchLayer = document.getElementById('touch');
@@ -30,20 +45,27 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
 const world = buildWorld(scene, { quality: lowPower ? 'medium' : 'high' });
+bootProgress(0.55, 'Filling the stands...');
+await nextFrame();
 const crowd = buildCrowd(scene);
 const ballView = buildBallView(scene);
+performance.mark('cod:world');
+bootProgress(0.75, 'Waking up the crocs...');
+await nextFrame();
 
 // Ring at the human player's feet that lights up when the ball is in reach.
 const reachRing = new THREE.Mesh(
   new THREE.RingGeometry(0.86, 0.95, 40),
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }),
 );
 reachRing.rotation.x = -Math.PI / 2;
+reachRing.renderOrder = 2;
 reachRing.visible = false;
 scene.add(reachRing);
 
 const sound = new Sound();
-const portraits = makePortraits(ROSTER);
+// Portraits are drawn after the game is on screen; see ensurePortraits().
+const portraits = {};
 const screens = new Screens(uiRoot, { sound, portraits });
 
 const prefs = loadPrefs();
@@ -257,6 +279,7 @@ function closeHowTo() {
 }
 
 function showSelect() {
+  ensurePortraits();
   app.mode = 'select';
   screens.select({
     initial: app.settings,
@@ -290,6 +313,7 @@ function startDemo() {
 }
 
 function startGame() {
+  ensurePortraits();
   const me = getCharacter(app.settings.character);
   const opp = pickOpponent(me);
   closeTaunt();
@@ -327,7 +351,7 @@ function startGame() {
 }
 
 function setupMatch(home, away, { difficulty, length, demo }) {
-  if (app.rigs) for (const r of app.rigs) scene.remove(r.root);
+  if (app.rigs) for (const r of app.rigs) { scene.remove(r.root); disposeCharacter(r); }
   const firstServer = demo ? (Math.random() < 0.5 ? SIDE.HOME : SIDE.AWAY) : SIDE.HOME;
   app.match = new Match({ home, away, difficulty, target: length, firstServer, demo, assist: app.config.movement === 'auto' });
   app.homeDef = home;
@@ -549,8 +573,12 @@ function syncRig(rig, p, ball, dt) {
   const base = p.side === SIDE.HOME ? Math.PI : 0;
   const toBall = clamp((ball.p.x - p.x) * 0.25 * -p.side, -0.5, 0.5);
   const target = base + toBall;
-  rig.root.rotation.y = lerp(rig.root.rotation.y, target, Math.min(1, dt * 8));
+  rig.root.rotation.y = lerp(rig.root.rotation.y, target, Math.min(1, dt * 12));
   rig.speed = p.moving || 0;
+  // Velocity in the model's frame: models face +z and the home player is turned around.
+  const flip = p.side === SIDE.HOME ? -1 : 1;
+  rig.move.x = (p.vx || 0) * flip;
+  rig.move.z = (p.vz || 0) * flip;
   // Hold a backswing while the ball approaches; swing through on the contact frame.
   const serving = app.match.state === 'serve' && app.match.rules.server === p.side && app.match.stateT > 0.3;
   if (p.windup) rig.prepare(p.windup.side, p.windup.kind);
@@ -630,7 +658,7 @@ function updateMarkers(m) {
     return;
   }
   const me = m.home;
-  reachRing.position.set(me.x, 0.02, me.z);
+  reachRing.position.set(me.x, 0.035, me.z);
   reachRing.scale.setScalar(m.reachOf(me) / 0.95);
   const inReach = !!m.canReach(me);
   reachRing.material.color.set(inReach ? 0x7dff8a : 0xffffff);
@@ -646,8 +674,37 @@ function updateMarkers(m) {
   } else ballView.hideMarker();
 }
 
+function ensurePortraits() {
+  if (Object.keys(portraits).length < ROSTER.length) makePortraits(renderer, ROSTER, 256, portraits);
+}
+
 showTitle();
-requestAnimationFrame(frame);
+performance.mark('cod:title');
+bootProgress(0.9, 'Warming up...');
+await nextFrame();
+// Compile every shader up front (in parallel where the browser supports it), so the
+// first frame doesn't stall.
+try {
+  resize();
+  updateCamera(0);
+  await renderer.compileAsync(scene, camera);
+} catch {
+  // Older browsers: shaders compile on the first frame instead.
+}
+requestAnimationFrame((t) => {
+  last = t;
+  frame(t);
+  performance.mark('cod:firstframe');
+  bootProgress(1, 'Ready!');
+  boot?.classList.add('done');
+  setTimeout(() => boot?.remove(), 500);
+  // Character portraits for menus, when the browser is idle.
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
+  idle(() => {
+    ensurePortraits();
+    performance.mark('cod:portraits');
+  });
+});
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
