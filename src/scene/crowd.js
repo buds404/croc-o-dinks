@@ -142,8 +142,9 @@ export function buildCrowd(scene) {
     ...turtles.map((s, i) => ({ ...s, im: turtleMesh, i, phase: Math.random() * 10, hop: 0.05, scale: 0.95 + Math.random() * 0.2 })),
   ];
 
-  let excitement = 0.2;
-  let target = 0.2;
+  let excitement = 0.1;
+  let target = 0.1;
+  let liveliness = 0.35; // 0 = still, 0.35 = calm, 1 = lively (from settings)
   let lookX = 0;
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -153,7 +154,10 @@ export function buildCrowd(scene) {
 
   return {
     cheer(level = 1) {
-      excitement = Math.max(excitement, level);
+      excitement = Math.max(excitement, level * liveliness);
+    },
+    setLiveliness(v) {
+      liveliness = v;
     },
     setBase(level) {
       target = level;
@@ -162,12 +166,13 @@ export function buildCrowd(scene) {
       lookX = x;
     },
     update(t, dt) {
-      excitement += (target - excitement) * Math.min(1, dt * 0.8);
+      // Settle quickly after a cheer so the stands never distract from the rally.
+      excitement += (target * liveliness - excitement) * Math.min(1, dt * 1.6);
       for (const m of members) {
-        const speed = 5 + excitement * 7;
-        const hop = Math.max(0, Math.sin(t * speed + m.phase)) * m.hop * (0.25 + excitement * 1.6);
+        const speed = 3 + excitement * 6;
+        const hop = Math.max(0, Math.sin(t * speed + m.phase)) * m.hop * (0.08 * liveliness + excitement * 1.1);
         const turn = m.rot === 0 ? Math.atan2(lookX - m.pos.x, 8) * 0.6 : 0;
-        e.set(0, m.rot + turn, Math.sin(t * 3 + m.phase) * 0.05 * excitement);
+        e.set(0, m.rot + turn * Math.min(1, liveliness * 2), Math.sin(t * 2 + m.phase) * 0.04 * excitement);
         q.setFromEuler(e);
         pv.set(m.pos.x, m.pos.y + hop, m.pos.z);
         sv.setScalar(m.scale);

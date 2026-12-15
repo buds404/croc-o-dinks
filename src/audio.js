@@ -6,6 +6,8 @@ export class Sound {
   constructor() {
     this.ctx = null;
     this.muted = localStorage.getItem('cod:muted') === '1';
+    this.volume = 0.8;
+    this.crowd = 0.35; // crowd noise level, 0..1
     this.master = null;
     this.ambience = null;
   }
@@ -19,7 +21,7 @@ export class Sound {
     if (!AC) return;
     this.ctx = new AC();
     this.master = this.ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master.gain.value = this.muted ? 0 : this.volume;
     this.master.connect(this.ctx.destination);
     this.noiseBuf = this.makeNoise();
     this.startAmbience();
@@ -28,7 +30,51 @@ export class Sound {
   setMuted(m) {
     this.muted = m;
     localStorage.setItem('cod:muted', m ? '1' : '0');
-    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.05);
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : this.volume, this.ctx.currentTime, 0.05);
+  }
+
+  setVolume(v) {
+    this.volume = v;
+    if (this.master && !this.muted) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+  }
+
+  setCrowd(v) {
+    this.crowd = v;
+  }
+
+  /**
+   * Umpire calls through the browser's speech engine. Only on-device voices are used,
+   * so the text never leaves the device (some browsers offer cloud voices too).
+   */
+  setUmpire(on) {
+    this.umpireOn = on;
+    if (!on) window.speechSynthesis?.cancel();
+  }
+
+  umpireVoice() {
+    const synth = window.speechSynthesis;
+    if (!synth) return null;
+    const voices = synth.getVoices().filter((v) => v.localService && /^en/i.test(v.lang));
+    return voices.find((v) => /en-US/i.test(v.lang)) || voices[0] || null;
+  }
+
+  say(text) {
+    const synth = window.speechSynthesis;
+    if (!this.umpireOn || this.muted || !synth || this.volume <= 0) return;
+    const voice = this.umpireVoice();
+    if (!voice) return;
+    try {
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = voice;
+      u.lang = voice.lang;
+      u.rate = 1.05;
+      u.pitch = 0.9;
+      u.volume = Math.min(1, this.volume * 1.1);
+      synth.speak(u);
+    } catch {
+      // Speech is a nice-to-have; never let it break the game.
+    }
   }
 
   makeNoise() {
@@ -100,14 +146,17 @@ export class Sound {
 
   /** Crowd cheer: swelling filtered noise plus a chorus of ribbits. */
   cheer(level = 1) {
-    this.noise({ dur: 0.9 + level * 0.8, vol: 0.12 + level * 0.18, freq: 1100, q: 0.5, attack: 0.12 });
-    const n = Math.round(3 + level * 6);
-    for (let i = 0; i < n; i++) this.ribbit(Math.random() * 0.9, 0.08 + Math.random() * 0.08);
+    const c = this.crowd * level;
+    if (c <= 0.01) return;
+    this.noise({ dur: 0.6 + c * 0.6, vol: 0.03 + c * 0.12, freq: 1000, q: 0.5, attack: 0.15 });
+    const n = Math.round(1 + c * 5);
+    for (let i = 0; i < n; i++) this.ribbit(Math.random() * 0.8, (0.04 + Math.random() * 0.05) * Math.min(1, c * 2));
   }
 
   groan() {
-    this.noise({ dur: 0.8, vol: 0.12, freq: 380, q: 0.7, attack: 0.1 });
-    this.tone(220, { type: 'sawtooth', dur: 0.5, vol: 0.03, slide: -90 });
+    const c = this.crowd;
+    if (c <= 0.01) return;
+    this.noise({ dur: 0.6, vol: 0.03 + c * 0.07, freq: 380, q: 0.7, attack: 0.1 });
   }
 
   ribbit(delay = 0, vol = 0.12) {
@@ -138,7 +187,7 @@ export class Sound {
       if (!this.ctx) return;
       if (this.ctx.state === 'running' && !document.hidden) {
         for (let i = 0; i < 3; i++) this.tone(4200 + Math.random() * 600, { dur: 0.025, vol: 0.015, delay: i * 0.06 });
-        if (Math.random() < 0.25) this.tone(95 + Math.random() * 25, { type: 'sine', dur: 0.35, vol: 0.06, slide: -20, delay: 0.3 });
+        if (this.crowd > 0 && Math.random() < 0.2) this.tone(95 + Math.random() * 25, { type: 'sine', dur: 0.35, vol: 0.06, slide: -20, delay: 0.3 });
       }
       this.ambience = setTimeout(tick, 900 + Math.random() * 1400);
     };

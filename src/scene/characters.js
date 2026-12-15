@@ -281,22 +281,23 @@ export function buildCharacter(def) {
     shoulder.position.set(sx * 0.38, 0.98, 0.02);
     body.add(shoulder);
     const upperArm = mesh(S(0.09, 10, 8), skin, { line: L });
-    upperArm.scale.set(1, 2.2, 1);
-    upperArm.position.y = -0.16;
+    upperArm.scale.set(1, 2.6, 1);
+    upperArm.position.y = -0.2;
     shoulder.add(upperArm);
-    const hand = mesh(S(0.09, 10, 8), skin, { line: L });
-    hand.position.y = -0.34;
+    const hand = mesh(S(0.095, 10, 8), skin, { line: L });
+    hand.position.y = -0.42;
     shoulder.add(hand);
     arms.push(shoulder);
   }
-  const rightArm = arms[1];
-  rightArm.rotation.z = 0.35;
-  arms[0].rotation.z = -0.35;
+  // The paddle goes in the character's right hand (local -x, since models face +z).
+  const paddleArm = arms[0];
+  const freeArm = arms[1];
 
-  // Paddle.
+  // Paddle: the handle sits in the fist and the face points along the paddle's +y.
   const paddle = new THREE.Group();
-  paddle.position.set(0, -0.36, 0.04);
-  rightArm.add(paddle);
+  paddle.position.set(0, -0.43, 0);
+  paddle.scale.setScalar(1.25);
+  paddleArm.add(paddle);
   const handle = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 8), toon(0x2b2b2b));
   handle.position.y = -0.04;
   paddle.add(handle);
@@ -317,8 +318,6 @@ export function buildCharacter(def) {
   const stripe = mesh(new THREE.BoxGeometry(0.22, 0.03, 0.04), toon(def.accent));
   stripe.position.set(0, 0.16, 0);
   paddle.add(stripe);
-  paddle.rotation.x = Math.PI; // head of paddle points down at rest, flips up in swing
-  paddle.rotation.x = -0.2;
 
   addAccessory(def, head, body);
 
@@ -334,7 +333,7 @@ export function buildCharacter(def) {
   const scale = def.scale || 1;
   body.scale.setScalar(scale);
 
-  return new CharacterRig(root, { body, head, jaw, eyes, tail, legs, arms, paddle, scale });
+  return new CharacterRig(root, { body, head, jaw, eyes, tail, legs, paddleArm, freeArm, paddle, scale });
 }
 
 function addAccessory(def, head, body) {
@@ -420,9 +419,66 @@ function addAccessory(def, head, body) {
   }
 }
 
+// Arm poses for the paddle arm: shoulder rotation (x, y, z), paddle tilt in the hand,
+// and body twist. Positive y swings the arm across the body (towards local +x).
+// Swing poses, authored as directions in the body's frame (the model faces +z and holds
+// the paddle in its right hand, on the -x side):
+//   hand:   where the arm points from the shoulder
+//   paddle: where the paddle head points from the hand
+//   face:   which way the hitting face looks
+const POSE_DIRS = {
+  ready: { hand: [-0.85, -0.5, 0.3], paddle: [-0.45, 0.8, 0.35], face: [0.1, -0.2, 1], tw: 0 },
+  fhBack: { hand: [-0.85, -0.25, -0.45], paddle: [-0.65, 0.35, -0.65], face: [0.2, 0, 1], tw: -0.5 },
+  fhHit: { hand: [-0.8, -0.3, 0.52], paddle: [-0.7, 0.25, 0.65], face: [0.35, 0.1, 1], tw: -0.1 },
+  fhFollow: { hand: [0.45, 0.05, 0.9], paddle: [0.55, 0.55, 0.6], face: [1, 0.2, 0.1], tw: 0.45 },
+  bhBack: { hand: [0.75, -0.3, 0.3], paddle: [0.85, 0.4, -0.15], face: [-0.3, 0, 1], tw: 0.55 },
+  bhHit: { hand: [0.5, -0.35, 0.78], paddle: [0.65, 0.2, 0.72], face: [-0.25, 0.1, 1], tw: 0.25 },
+  bhFollow: { hand: [-0.25, 0.2, 0.95], paddle: [-0.4, 0.75, 0.5], face: [-1, 0.2, 0.3], tw: -0.3 },
+  dinkBack: { hand: [-0.75, -0.6, 0.25], paddle: [-0.6, -0.1, 0.75], face: [0, 0.6, 0.8], tw: -0.15 },
+  dinkHit: { hand: [-0.6, -0.6, 0.5], paddle: [-0.45, 0.05, 0.9], face: [0, 0.75, 0.65], tw: -0.03 },
+  dinkFollow: { hand: [-0.15, -0.3, 0.95], paddle: [-0.05, 0.55, 0.82], face: [0, 0.85, 0.35], tw: 0.08 },
+  serveBack: { hand: [-0.4, -0.6, -0.65], paddle: [-0.3, -0.35, -0.88], face: [0, -0.3, 1], tw: -0.3 },
+  serveHit: { hand: [-0.35, -0.85, 0.35], paddle: [-0.2, -0.35, 0.9], face: [0, 0.55, 0.8], tw: 0 },
+  serveFollow: { hand: [-0.3, 0.45, 0.85], paddle: [-0.2, 0.9, 0.4], face: [0, 0.3, 1], tw: 0.2 },
+};
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+
+function buildPose({ hand, paddle, face, tw }) {
+  const h = new THREE.Vector3(...hand).normalize();
+  const arm = new THREE.Quaternion().setFromUnitVectors(DOWN, h);
+  const y = new THREE.Vector3(...paddle).normalize();
+  const z = new THREE.Vector3(...face);
+  z.addScaledVector(y, -z.dot(y)).normalize();
+  const x = new THREE.Vector3().crossVectors(y, z);
+  const m = new THREE.Matrix4().makeBasis(x, y, z);
+  const inBody = new THREE.Quaternion().setFromRotationMatrix(m);
+  const paddleQ = arm.clone().invert().multiply(inBody);
+  return { arm, paddle: paddleQ, tw };
+}
+
+const POSES = Object.fromEntries(Object.entries(POSE_DIRS).map(([k, v]) => [k, buildPose(v)]));
+
+function mixPose(a, b, t, out = { arm: new THREE.Quaternion(), paddle: new THREE.Quaternion(), tw: 0 }) {
+  out.arm.slerpQuaternions(a.arm, b.arm, t);
+  out.paddle.slerpQuaternions(a.paddle, b.paddle, t);
+  out.tw = a.tw + (b.tw - a.tw) * t;
+  return out;
+}
+
+function copyPose(p) {
+  return { arm: p.arm.clone(), paddle: p.paddle.clone(), tw: p.tw };
+}
+
+const ease = (t) => t * t * (3 - 2 * t);
+
 /**
  * Procedural animation: idle breathing, running, swings, celebrations.
- * The game sets `rig.state` fields and calls update(dt) every frame.
+ *
+ * Swings come in two parts so the paddle meets the ball on the exact frame of contact:
+ * the game calls prepare() while the ball approaches (the backswing builds up and holds),
+ * then strike() at the moment of contact, which snaps through the hitting pose within
+ * a few frames and into the follow-through.
  */
 export class CharacterRig {
   constructor(root, parts) {
@@ -430,16 +486,45 @@ export class CharacterRig {
     this.p = parts;
     this.t = Math.random() * 10;
     this.runPhase = 0;
-    this.speed = 0; // ground speed, m/s
-    this.swing = null; // { t, dur, side: 1 forehand | -1 backhand, kind }
-    this.mood = null; // 'cheer' | 'sad' | null
+    this.speed = 0;
+    this.windup = 0; // 0..1 how far into the backswing
+    this.windTarget = 0;
+    this.windSide = 1; // 1 forehand, -1 backhand
+    this.windKind = 'drive';
+    this.swing = null; // active strike
+    this.pose = copyPose(POSES.ready);
+    this.mood = null;
     this.moodT = 0;
     this.blink = 2;
-    this.lookAt = null;
+    this.lean = 0;
   }
 
+  /** Build up a backswing for an incoming ball. side: 1 forehand, -1 backhand. */
+  prepare(side, kind = 'drive') {
+    this.windTarget = 1;
+    if (!this.swing) {
+      this.windSide = side;
+      this.windKind = kind;
+    }
+  }
+
+  relax() {
+    this.windTarget = 0;
+  }
+
+  /** Contact happens now: the hitting pose is reached in 50 ms. */
+  strike(side, kind = 'drive', reachX = 0) {
+    // Lean towards balls that are out wide (reachX: ball offset to the model's +x side).
+    this.lean = Math.max(-0.32, Math.min(0.32, -reachX * 0.3));
+    const set = kind === 'serve' ? 'serve' : kind === 'dink' ? 'dink' : side > 0 ? 'fh' : 'bh';
+    this.swing = { t: 0, set, from: copyPose(this.pose), fresh: this.windup < 0.3, whiff: kind === 'whiff' };
+    this.windup = 0;
+    this.windTarget = 0;
+  }
+
+  /** Back-compat helper: a full swing with no backswing beforehand. */
   startSwing(side, kind = 'drive') {
-    this.swing = { t: 0, dur: kind === 'dink' ? 0.32 : 0.38, side, kind };
+    this.strike(side, kind);
   }
 
   setMood(mood, duration = 1.6) {
@@ -447,86 +532,95 @@ export class CharacterRig {
     this.moodT = duration;
   }
 
+  armPose(dt) {
+    if (this.swing) {
+      const s = this.swing;
+      s.t += dt;
+      const back = POSES[`${s.set}Back`];
+      const hit = POSES[`${s.set}Hit`];
+      const follow = POSES[`${s.set}Follow`];
+      const T_HIT = 0.05;
+      const T_FOLLOW = 0.2;
+      const T_DONE = 0.5;
+      if (s.t < T_HIT) {
+        // If there was no backswing, fake a tiny one so the motion still reads.
+        const start = s.fresh ? mixPose(s.from, back, 0.5, copyPose(s.from)) : s.from;
+        mixPose(start, hit, ease(s.t / T_HIT), this.pose);
+      } else if (s.t < T_FOLLOW) mixPose(hit, follow, ease((s.t - T_HIT) / (T_FOLLOW - T_HIT)), this.pose);
+      else if (s.t < T_DONE) mixPose(follow, POSES.ready, ease((s.t - T_FOLLOW) / (T_DONE - T_FOLLOW)), this.pose);
+      else {
+        this.swing = null;
+        this.pose = copyPose(POSES.ready);
+      }
+      return;
+    }
+    // Backswing builds over ~0.25 s and holds until contact.
+    const rate = this.windTarget > this.windup ? 4.5 : 3;
+    this.windup += Math.sign(this.windTarget - this.windup) * Math.min(Math.abs(this.windTarget - this.windup), rate * dt);
+    const set = this.windKind === 'serve' ? 'serve' : this.windKind === 'dink' ? 'dink' : this.windSide > 0 ? 'fh' : 'bh';
+    mixPose(POSES.ready, POSES[`${set}Back`], ease(this.windup), this.pose);
+  }
+
   update(dt) {
-    const { body, head, jaw, eyes, tail, legs, arms, paddle } = this.p;
+    const { body, head, jaw, eyes, tail, legs, paddleArm, freeArm, paddle } = this.p;
     this.t += dt;
     const t = this.t;
     const run = Math.min(1, this.speed / 3.5);
     this.runPhase += dt * (6 + this.speed * 3.2);
 
-    // Bob, lean and waddle.
     const bob = Math.abs(Math.sin(this.runPhase)) * 0.09 * run + Math.sin(t * 2.2) * 0.012 * (1 - run);
     body.position.y = bob;
-    body.rotation.x = run * 0.18;
-    body.rotation.z = Math.sin(this.runPhase) * 0.08 * run;
+    body.rotation.x = run * 0.15;
+    body.rotation.z = Math.sin(this.runPhase) * 0.07 * run;
 
     legs[0].rotation.x = Math.sin(this.runPhase) * 0.9 * run;
     legs[1].rotation.x = -Math.sin(this.runPhase) * 0.9 * run;
-    arms[0].rotation.x = -Math.sin(this.runPhase) * 0.7 * run;
+    // Free arm balances: forward and out a little, pumping when running.
+    freeArm.rotation.set(-0.5 - Math.sin(this.runPhase) * 0.6 * run, 0, 0.45);
 
     for (let i = 0; i < tail.length; i++) {
       tail[i].rotation.y = Math.sin(t * 3 + i * 0.7 + this.runPhase * 0.5) * (0.12 + run * 0.1);
       tail[i].rotation.x = 0.05;
     }
 
-    // Blink every few seconds.
     this.blink -= dt;
     const closed = this.blink < 0.12;
-    for (const e of eyes) e.lid.scale.y = closed ? 0.9 : 0.12;
-    for (const e of eyes) e.lid.position.y = closed ? 0.04 : 0.12;
+    for (const e of eyes) {
+      e.lid.scale.y = closed ? 0.9 : 0.12;
+      e.lid.position.y = closed ? 0.04 : 0.12;
+    }
     if (this.blink < 0) this.blink = 2 + Math.random() * 3;
 
-    // Paddle arm: ready position, or a swing.
-    const right = arms[1];
-    let rx = -0.5;
-    let ry = 0;
-    let rz = 0.35;
-    let px = -0.2;
-    let pz = 0;
-    let twist = 0;
-    if (this.swing) {
-      const s = this.swing;
-      s.t += dt;
-      const k = Math.min(1, s.t / s.dur);
-      // Wind back, then whip through.
-      const back = k < 0.35 ? k / 0.35 : 1 - (k - 0.35) / 0.65;
-      const through = k < 0.35 ? 0 : Math.sin(((k - 0.35) / 0.65) * Math.PI * 0.5);
-      const power = s.kind === 'dink' ? 0.45 : s.kind === 'lob' ? 0.8 : 1;
-      if (s.side > 0) {
-        ry = (-1.2 * back + 1.6 * through) * power;
-        rz = 0.35 + 0.9 * back * power;
-        rx = -0.8 - 0.6 * through * power + (s.kind === 'lob' ? -0.6 * through : 0);
-        twist = (0.5 * back - 0.7 * through) * power;
-      } else {
-        ry = (1.4 * back - 1.4 * through) * power;
-        rz = 0.35 - 0.6 * back * power + 0.6 * through * power;
-        rx = -1.0 - 0.3 * through;
-        twist = (-0.6 * back + 0.6 * through) * power;
-        pz = 0.5;
-      }
-      px = -1.2;
-      if (s.t >= s.dur + 0.15) this.swing = null;
-    }
-    right.rotation.set(rx, ry, rz);
-    paddle.rotation.set(px, 0, pz);
-    body.rotation.y = twist;
+    this.armPose(dt);
+    const P = this.pose;
+    paddleArm.quaternion.copy(P.arm);
+    paddle.quaternion.copy(P.paddle);
+    body.rotation.y = P.tw;
+    body.rotation.z += this.lean;
+    this.lean *= Math.max(0, 1 - dt * 4);
 
-    // Moods.
     jaw.rotation.x = 0;
-    head.rotation.set(0, 0, 0);
+    head.rotation.set(0, -P.tw * 0.5, 0);
     if (this.mood) {
       this.moodT -= dt;
       if (this.mood === 'cheer') {
-        const hop = Math.abs(Math.sin(t * 9));
-        body.position.y += hop * 0.25;
+        const hop = Math.abs(Math.sin(t * 8));
+        body.position.y += hop * 0.18;
         jaw.rotation.x = 0.35 + hop * 0.15;
-        arms[0].rotation.set(-2.6 + Math.sin(t * 9) * 0.3, 0, -0.3);
-        right.rotation.set(-2.6, 0, 0.3);
-        for (let i = 0; i < tail.length; i++) tail[i].rotation.y = Math.sin(t * 14 + i) * 0.35;
+        freeArm.rotation.set(-2.7 + Math.sin(t * 8) * 0.25, 0, 0.3);
+        if (!this.swing) {
+          paddleArm.rotation.set(-2.7, 0, -0.3);
+          paddle.rotation.set(0.3, 0, 0);
+        }
+        for (let i = 0; i < tail.length; i++) tail[i].rotation.y = Math.sin(t * 12 + i) * 0.3;
       } else if (this.mood === 'sad') {
         head.rotation.x = 0.35;
         body.rotation.x = 0.15;
-        arms[0].rotation.set(0.1, 0, -0.15);
+        freeArm.rotation.set(0.1, 0, 0.15);
+        if (!this.swing) {
+          paddleArm.rotation.set(0, 0, -0.15);
+          paddle.rotation.set(2.6, 0, 0);
+        }
         for (const e of eyes) {
           e.lid.scale.y = 0.6;
           e.lid.position.y = 0.09;
