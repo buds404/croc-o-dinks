@@ -1,0 +1,540 @@
+import * as THREE from 'three';
+import { toon, mesh } from './toon.js';
+
+/**
+ * The roster. Stats run 1-5 and feed straight into gameplay:
+ * speed = footspeed, power = drive pace, control = accuracy and touch, reach = paddle reach.
+ */
+export const ROSTER = [
+  {
+    id: 'chompy',
+    name: 'Chompy',
+    species: 'croc',
+    team: 'Crocs',
+    title: 'The All-Rounder',
+    blurb: 'Smiles with every tooth and never stops hustling.',
+    stats: { speed: 4, power: 3, control: 3, reach: 3 },
+    skin: 0x7fae4a,
+    skinDark: 0x55823a,
+    belly: 0xf1e3a6,
+    jersey: 0xff7a59,
+    trim: 0xffffff,
+    paddle: 0xffcf3f,
+    accessory: 'headband',
+    accent: 0xff4f6d,
+  },
+  {
+    id: 'sal',
+    name: 'Snapjaw Sal',
+    species: 'croc',
+    team: 'Crocs',
+    title: 'The Big Hitter',
+    blurb: 'Drives so hard the lily pads duck.',
+    stats: { speed: 3, power: 5, control: 2, reach: 3 },
+    skin: 0x9bb458,
+    skinDark: 0x6c8a3a,
+    belly: 0xf6eab9,
+    jersey: 0xff9f1c,
+    trim: 0x3a2a1a,
+    paddle: 0xe8473f,
+    accessory: 'shades',
+    accent: 0x222222,
+  },
+  {
+    id: 'gabby',
+    name: 'Gabby',
+    species: 'gator',
+    team: 'Gators',
+    title: 'The Dink Queen',
+    blurb: 'Soft hands, sharp mind, softer dinks.',
+    stats: { speed: 3, power: 2, control: 5, reach: 3 },
+    skin: 0x4e7d5b,
+    skinDark: 0x345a40,
+    belly: 0xe9e0b8,
+    jersey: 0x7a6cff,
+    trim: 0xffffff,
+    paddle: 0x41d3c7,
+    accessory: 'visor',
+    accent: 0xff8fc7,
+  },
+  {
+    id: 'boudreaux',
+    name: 'Big Boudreaux',
+    species: 'gator',
+    team: 'Gators',
+    title: 'The Wall',
+    blurb: 'Slow to start, but nothing gets past that reach.',
+    stats: { speed: 2, power: 4, control: 3, reach: 5 },
+    skin: 0x3f6648,
+    skinDark: 0x2a4632,
+    belly: 0xd9cfa3,
+    jersey: 0x2f8fe0,
+    trim: 0xffd23f,
+    paddle: 0xf2f2f2,
+    accessory: 'bucket',
+    accent: 0xc9a46a,
+    scale: 1.12,
+  },
+];
+
+export function getCharacter(id) {
+  return ROSTER.find((c) => c.id === id) || ROSTER[0];
+}
+
+const S = (r, w = 16, h = 12) => new THREE.SphereGeometry(r, w, h);
+
+/** Builds a chunky, cel-shaded croc or gator holding a paddle. Faces +z. */
+export function buildCharacter(def) {
+  const root = new THREE.Group();
+  const body = new THREE.Group(); // everything that bobs and leans
+  root.add(body);
+  const isCroc = def.species === 'croc';
+  const skin = toon(def.skin);
+  const dark = toon(def.skinDark);
+  const belly = toon(def.belly);
+  const jersey = toon(def.jersey);
+  const trim = toon(def.trim);
+  const white = toon(0xffffff);
+  const black = toon(0x111111);
+  const L = 0.018;
+
+  // Torso: a round pear with a cream belly and a team tank top.
+  const torso = mesh(S(0.4), skin, { line: L });
+  torso.scale.set(1, 1.2, 0.92);
+  torso.position.y = 0.78;
+  body.add(torso);
+
+  // Tank top: a band of a slightly larger sphere hugging the torso, with trim at both edges.
+  const band = (r, from, len, mat) => {
+    const m = mesh(new THREE.SphereGeometry(r, 22, 12, 0, Math.PI * 2, from, len), mat);
+    m.scale.copy(torso.scale);
+    m.position.copy(torso.position);
+    body.add(m);
+    return m;
+  };
+  band(0.415, 0.95, 1.45, jersey);
+  band(0.42, 0.9, 0.12, trim);
+  band(0.42, 2.34, 0.12, trim);
+  // Shirt number badge.
+  const badge = mesh(new THREE.CircleGeometry(0.11, 20), trim, { shadow: false });
+  badge.position.set(0, 0.74, 0.39);
+  badge.rotation.x = 0.12;
+  body.add(badge);
+  const badgeDot = mesh(new THREE.CircleGeometry(0.06, 16), toon(def.accent), { shadow: false });
+  badgeDot.position.set(0, 0.74, 0.393);
+  badgeDot.rotation.x = 0.12;
+  body.add(badgeDot);
+
+  const tummy = mesh(S(0.3), belly);
+  tummy.scale.set(0.9, 0.5, 0.5);
+  tummy.position.set(0, 1.06, 0.2);
+  body.add(tummy);
+
+  // Head.
+  const head = new THREE.Group();
+  head.position.set(0, 1.3, 0.04);
+  body.add(head);
+  const skull = mesh(S(0.3), skin, { line: L });
+  skull.scale.set(1.05, 0.8, 1);
+  head.add(skull);
+
+  // Snout: crocs get a narrow V, gators a broad U.
+  const snoutW = isCroc ? 0.17 : 0.25;
+  const upper = mesh(S(1, 18, 12), skin, { line: L });
+  upper.scale.set(snoutW, 0.11, 0.42);
+  upper.position.set(0, 0.0, 0.4);
+  head.add(upper);
+  const jaw = new THREE.Group();
+  jaw.position.set(0, -0.07, 0.08);
+  head.add(jaw);
+  const lower = mesh(S(1, 18, 12), belly, { line: L });
+  lower.scale.set(snoutW * 0.92, 0.07, 0.38);
+  lower.position.set(0, -0.02, 0.31);
+  jaw.add(lower);
+  const mouth = mesh(S(1, 12, 8), toon(0xd9506a));
+  mouth.scale.set(snoutW * 0.75, 0.04, 0.25);
+  mouth.position.set(0, 0.03, 0.26);
+  jaw.add(mouth);
+
+  // Nostrils.
+  for (const sx of [-1, 1]) {
+    const n = mesh(S(0.035, 8, 6), dark);
+    n.position.set(sx * snoutW * 0.35, 0.09, 0.73);
+    head.add(n);
+  }
+
+  // Teeth: little cones along the jaw line. Crocs show the famous lower fang.
+  const tooth = new THREE.ConeGeometry(0.022, 0.06, 5);
+  const teeth = isCroc ? 5 : 4;
+  for (let i = 0; i < teeth; i++) {
+    for (const sx of [-1, 1]) {
+      const t = mesh(tooth, white, { shadow: false });
+      const z = 0.24 + i * (0.42 / teeth);
+      const taper = 1 - (z - 0.2) / 0.62;
+      t.position.set(sx * snoutW * (0.88 * taper + 0.1), -0.08, z + 0.08);
+      t.rotation.x = Math.PI;
+      head.add(t);
+    }
+  }
+  if (isCroc) {
+    for (const sx of [-1, 1]) {
+      const fang = mesh(new THREE.ConeGeometry(0.026, 0.085, 5), white, { shadow: false });
+      fang.position.set(sx * snoutW * 0.62, 0.06, 0.28);
+      jaw.add(fang);
+    }
+  }
+
+  // Big friendly eyes on bumps.
+  const eyes = [];
+  for (const sx of [-1, 1]) {
+    const g = new THREE.Group();
+    g.position.set(sx * 0.15, 0.2, 0.1);
+    head.add(g);
+    const bump = mesh(S(0.12), skin, { line: L });
+    bump.scale.set(1, 0.85, 1);
+    g.add(bump);
+    const eye = mesh(S(0.095), white);
+    eye.position.set(sx * 0.01, 0.03, 0.06);
+    g.add(eye);
+    const pupil = mesh(S(0.055, 12, 8), black, { shadow: false });
+    pupil.position.set(sx * 0.0, 0.035, 0.135);
+    g.add(pupil);
+    const shine = mesh(S(0.018, 8, 6), white, { shadow: false });
+    shine.position.set(sx * -0.02 + 0.02, 0.06, 0.18);
+    g.add(shine);
+    const lid = mesh(S(0.1), skin);
+    lid.scale.set(1.05, 0.12, 1.05);
+    lid.position.set(sx * 0.01, 0.12, 0.06);
+    g.add(lid);
+    eyes.push({ g, lid });
+  }
+  // Cheeks.
+  for (const sx of [-1, 1]) {
+    const c = mesh(S(0.05, 10, 8), toon(0xff9a9a), { shadow: false });
+    c.scale.set(1, 0.6, 0.4);
+    c.position.set(sx * 0.24, -0.02, 0.2);
+    head.add(c);
+  }
+
+  // Back scutes and tail.
+  const scute = new THREE.ConeGeometry(0.05, 0.1, 4);
+  for (let i = 0; i < 2; i++) {
+    const s = mesh(scute, dark);
+    s.position.set(0, 1.2 - i * 0.12, -0.3 - i * 0.03);
+    s.rotation.x = -0.5;
+    body.add(s);
+  }
+  const tail = [];
+  let parent = body;
+  let pos = new THREE.Vector3(0, 0.5, -0.3);
+  for (let i = 0; i < 5; i++) {
+    const seg = new THREE.Group();
+    seg.position.copy(pos);
+    parent.add(seg);
+    const r = 0.2 * (1 - i * 0.17);
+    const m = mesh(S(r, 12, 8), skin, { line: L * 0.8 });
+    m.scale.set(1, 0.75, 1.5);
+    m.position.z = -r * 0.9;
+    seg.add(m);
+    const sp = mesh(scute, dark);
+    sp.scale.setScalar(1 - i * 0.12);
+    sp.position.set(0, r * 0.7, -r * 0.9);
+    sp.rotation.x = -0.4;
+    seg.add(sp);
+    tail.push(seg);
+    parent = seg;
+    pos = new THREE.Vector3(0, -0.04, -r * 1.7);
+  }
+
+  // Legs.
+  const legs = [];
+  for (const sx of [-1, 1]) {
+    const hip = new THREE.Group();
+    hip.position.set(sx * 0.2, 0.42, 0);
+    body.add(hip);
+    const thigh = mesh(S(0.13, 12, 8), skin, { line: L });
+    thigh.scale.set(1, 1.5, 1);
+    thigh.position.y = -0.12;
+    hip.add(thigh);
+    const foot = mesh(S(0.13, 12, 8), skin, { line: L });
+    foot.scale.set(1, 0.5, 1.5);
+    foot.position.set(0, -0.34, 0.08);
+    hip.add(foot);
+    for (const cx of [-0.06, 0, 0.06]) {
+      const claw = mesh(new THREE.ConeGeometry(0.02, 0.05, 4), white, { shadow: false });
+      claw.rotation.x = Math.PI / 2;
+      claw.position.set(cx, -0.36, 0.28);
+      hip.add(claw);
+    }
+    // Sneaker cuffs in team colors.
+    const sock = mesh(new THREE.TorusGeometry(0.1, 0.03, 6, 14), trim);
+    sock.rotation.x = Math.PI / 2;
+    sock.position.y = -0.27;
+    hip.add(sock);
+    legs.push(hip);
+  }
+
+  // Arms: the right one swings the paddle.
+  const arms = [];
+  for (const sx of [-1, 1]) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(sx * 0.38, 0.98, 0.02);
+    body.add(shoulder);
+    const upperArm = mesh(S(0.09, 10, 8), skin, { line: L });
+    upperArm.scale.set(1, 2.2, 1);
+    upperArm.position.y = -0.16;
+    shoulder.add(upperArm);
+    const hand = mesh(S(0.09, 10, 8), skin, { line: L });
+    hand.position.y = -0.34;
+    shoulder.add(hand);
+    arms.push(shoulder);
+  }
+  const rightArm = arms[1];
+  rightArm.rotation.z = 0.35;
+  arms[0].rotation.z = -0.35;
+
+  // Paddle.
+  const paddle = new THREE.Group();
+  paddle.position.set(0, -0.36, 0.04);
+  rightArm.add(paddle);
+  const handle = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 8), toon(0x2b2b2b));
+  handle.position.y = -0.04;
+  paddle.add(handle);
+  const face = new THREE.Shape();
+  const pw = 0.15;
+  const ph = 0.2;
+  face.moveTo(-pw, 0);
+  face.lineTo(-pw, ph);
+  face.quadraticCurveTo(-pw, ph + 0.1, 0, ph + 0.1);
+  face.quadraticCurveTo(pw, ph + 0.1, pw, ph);
+  face.lineTo(pw, 0);
+  face.quadraticCurveTo(pw, -0.04, 0, -0.04);
+  face.quadraticCurveTo(-pw, -0.04, -pw, 0);
+  const faceGeo = new THREE.ExtrudeGeometry(face, { depth: 0.03, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.01, bevelSegments: 2 });
+  faceGeo.translate(0, 0.04, -0.015);
+  const faceMesh = mesh(faceGeo, toon(def.paddle), { line: 0.012 });
+  paddle.add(faceMesh);
+  const stripe = mesh(new THREE.BoxGeometry(0.22, 0.03, 0.04), toon(def.accent));
+  stripe.position.set(0, 0.16, 0);
+  paddle.add(stripe);
+  paddle.rotation.x = Math.PI; // head of paddle points down at rest, flips up in swing
+  paddle.rotation.x = -0.2;
+
+  addAccessory(def, head, body);
+
+  // Shadow blob so characters read on the court even without shadow maps.
+  const blob = new THREE.Mesh(
+    new THREE.CircleGeometry(0.5, 20),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }),
+  );
+  blob.rotation.x = -Math.PI / 2;
+  blob.position.y = 0.012;
+  root.add(blob);
+
+  const scale = def.scale || 1;
+  body.scale.setScalar(scale);
+
+  return new CharacterRig(root, { body, head, jaw, eyes, tail, legs, arms, paddle, scale });
+}
+
+function addAccessory(def, head, body) {
+  const a = toon(def.accent);
+  switch (def.accessory) {
+    case 'headband': {
+      const band = mesh(new THREE.TorusGeometry(0.29, 0.045, 8, 24), a);
+      band.rotation.x = Math.PI / 2 - 0.15;
+      band.position.set(0, 0.08, -0.02);
+      band.scale.set(1.05, 1, 0.95);
+      head.add(band);
+      const knot = mesh(S(0.05, 8, 6), a);
+      knot.position.set(0, 0.06, -0.3);
+      head.add(knot);
+      for (const sx of [-1, 1]) {
+        const tail = mesh(new THREE.BoxGeometry(0.05, 0.16, 0.02), a);
+        tail.position.set(sx * 0.05, -0.02, -0.33);
+        tail.rotation.z = sx * 0.4;
+        head.add(tail);
+      }
+      break;
+    }
+    case 'shades': {
+      const frame = toon(0x161616);
+      for (const sx of [-1, 1]) {
+        const lens = mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.03, 16), frame);
+        lens.rotation.x = Math.PI / 2;
+        lens.position.set(sx * 0.15, 0.24, 0.24);
+        head.add(lens);
+        const glint = mesh(new THREE.CircleGeometry(0.025, 8), toon(0x8fd3ff), { shadow: false });
+        glint.position.set(sx * 0.15 + 0.03, 0.27, 0.257);
+        head.add(glint);
+      }
+      const bridge = mesh(new THREE.BoxGeometry(0.12, 0.025, 0.025), frame);
+      bridge.position.set(0, 0.25, 0.24);
+      head.add(bridge);
+      // Gold chain.
+      const chain = mesh(new THREE.TorusGeometry(0.3, 0.02, 6, 24), toon(0xffc93c));
+      chain.rotation.x = Math.PI / 2 - 0.5;
+      chain.position.set(0, 1.02, 0.08);
+      body.add(chain);
+      break;
+    }
+    case 'visor': {
+      const band = mesh(new THREE.TorusGeometry(0.3, 0.035, 8, 24), toon(0xffffff));
+      band.rotation.x = Math.PI / 2 - 0.1;
+      band.position.set(0, 0.12, 0);
+      head.add(band);
+      const brim = mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.025, 20, 1, false, -Math.PI / 2, Math.PI), a);
+      brim.position.set(0, 0.14, 0.22);
+      brim.rotation.x = 0.15;
+      head.add(brim);
+      const bow = new THREE.Group();
+      bow.position.set(0.2, 0.3, -0.1);
+      head.add(bow);
+      for (const sx of [-1, 1]) {
+        const loop = mesh(new THREE.ConeGeometry(0.07, 0.14, 8), a);
+        loop.rotation.z = (sx * Math.PI) / 2;
+        loop.position.x = sx * 0.07;
+        bow.add(loop);
+      }
+      bow.add(mesh(S(0.04, 8, 6), a));
+      break;
+    }
+    case 'bucket': {
+      const crown = mesh(new THREE.CylinderGeometry(0.26, 0.31, 0.2, 18), a, { line: 0.012 });
+      crown.position.set(0, 0.24, -0.02);
+      head.add(crown);
+      const brim = mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 20), a);
+      brim.position.set(0, 0.15, -0.02);
+      head.add(brim);
+      const ribbon = mesh(new THREE.CylinderGeometry(0.315, 0.315, 0.05, 18), toon(0x6b4a2b));
+      ribbon.position.set(0, 0.18, -0.02);
+      head.add(ribbon);
+      // A tiny fishing lure tucked in the band.
+      const lure = mesh(S(0.04, 8, 6), toon(0xff4f4f));
+      lure.position.set(0.3, 0.2, 0.05);
+      head.add(lure);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/**
+ * Procedural animation: idle breathing, running, swings, celebrations.
+ * The game sets `rig.state` fields and calls update(dt) every frame.
+ */
+export class CharacterRig {
+  constructor(root, parts) {
+    this.root = root;
+    this.p = parts;
+    this.t = Math.random() * 10;
+    this.runPhase = 0;
+    this.speed = 0; // ground speed, m/s
+    this.swing = null; // { t, dur, side: 1 forehand | -1 backhand, kind }
+    this.mood = null; // 'cheer' | 'sad' | null
+    this.moodT = 0;
+    this.blink = 2;
+    this.lookAt = null;
+  }
+
+  startSwing(side, kind = 'drive') {
+    this.swing = { t: 0, dur: kind === 'dink' ? 0.32 : 0.38, side, kind };
+  }
+
+  setMood(mood, duration = 1.6) {
+    this.mood = mood;
+    this.moodT = duration;
+  }
+
+  update(dt) {
+    const { body, head, jaw, eyes, tail, legs, arms, paddle } = this.p;
+    this.t += dt;
+    const t = this.t;
+    const run = Math.min(1, this.speed / 3.5);
+    this.runPhase += dt * (6 + this.speed * 3.2);
+
+    // Bob, lean and waddle.
+    const bob = Math.abs(Math.sin(this.runPhase)) * 0.09 * run + Math.sin(t * 2.2) * 0.012 * (1 - run);
+    body.position.y = bob;
+    body.rotation.x = run * 0.18;
+    body.rotation.z = Math.sin(this.runPhase) * 0.08 * run;
+
+    legs[0].rotation.x = Math.sin(this.runPhase) * 0.9 * run;
+    legs[1].rotation.x = -Math.sin(this.runPhase) * 0.9 * run;
+    arms[0].rotation.x = -Math.sin(this.runPhase) * 0.7 * run;
+
+    for (let i = 0; i < tail.length; i++) {
+      tail[i].rotation.y = Math.sin(t * 3 + i * 0.7 + this.runPhase * 0.5) * (0.12 + run * 0.1);
+      tail[i].rotation.x = 0.05;
+    }
+
+    // Blink every few seconds.
+    this.blink -= dt;
+    const closed = this.blink < 0.12;
+    for (const e of eyes) e.lid.scale.y = closed ? 0.9 : 0.12;
+    for (const e of eyes) e.lid.position.y = closed ? 0.04 : 0.12;
+    if (this.blink < 0) this.blink = 2 + Math.random() * 3;
+
+    // Paddle arm: ready position, or a swing.
+    const right = arms[1];
+    let rx = -0.5;
+    let ry = 0;
+    let rz = 0.35;
+    let px = -0.2;
+    let pz = 0;
+    let twist = 0;
+    if (this.swing) {
+      const s = this.swing;
+      s.t += dt;
+      const k = Math.min(1, s.t / s.dur);
+      // Wind back, then whip through.
+      const back = k < 0.35 ? k / 0.35 : 1 - (k - 0.35) / 0.65;
+      const through = k < 0.35 ? 0 : Math.sin(((k - 0.35) / 0.65) * Math.PI * 0.5);
+      const power = s.kind === 'dink' ? 0.45 : s.kind === 'lob' ? 0.8 : 1;
+      if (s.side > 0) {
+        ry = (-1.2 * back + 1.6 * through) * power;
+        rz = 0.35 + 0.9 * back * power;
+        rx = -0.8 - 0.6 * through * power + (s.kind === 'lob' ? -0.6 * through : 0);
+        twist = (0.5 * back - 0.7 * through) * power;
+      } else {
+        ry = (1.4 * back - 1.4 * through) * power;
+        rz = 0.35 - 0.6 * back * power + 0.6 * through * power;
+        rx = -1.0 - 0.3 * through;
+        twist = (-0.6 * back + 0.6 * through) * power;
+        pz = 0.5;
+      }
+      px = -1.2;
+      if (s.t >= s.dur + 0.15) this.swing = null;
+    }
+    right.rotation.set(rx, ry, rz);
+    paddle.rotation.set(px, 0, pz);
+    body.rotation.y = twist;
+
+    // Moods.
+    jaw.rotation.x = 0;
+    head.rotation.set(0, 0, 0);
+    if (this.mood) {
+      this.moodT -= dt;
+      if (this.mood === 'cheer') {
+        const hop = Math.abs(Math.sin(t * 9));
+        body.position.y += hop * 0.25;
+        jaw.rotation.x = 0.35 + hop * 0.15;
+        arms[0].rotation.set(-2.6 + Math.sin(t * 9) * 0.3, 0, -0.3);
+        right.rotation.set(-2.6, 0, 0.3);
+        for (let i = 0; i < tail.length; i++) tail[i].rotation.y = Math.sin(t * 14 + i) * 0.35;
+      } else if (this.mood === 'sad') {
+        head.rotation.x = 0.35;
+        body.rotation.x = 0.15;
+        arms[0].rotation.set(0.1, 0, -0.15);
+        for (const e of eyes) {
+          e.lid.scale.y = 0.6;
+          e.lid.position.y = 0.09;
+        }
+      }
+      if (this.moodT <= 0) this.mood = null;
+    } else {
+      jaw.rotation.x = 0.06 + Math.sin(t * 1.3) * 0.03;
+    }
+  }
+}

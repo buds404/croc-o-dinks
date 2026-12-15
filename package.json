@@ -1,0 +1,22 @@
+{
+  "name": "croc-o-dinks",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A cute 3D pickleball game starring crocs and gators on a bayou court.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@fontsource/baloo-2": "^5.3.1",
+    "@fontsource/lilita-one": "^5.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
+  }
+}
