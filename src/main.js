@@ -7,13 +7,13 @@ import { buildWorld } from './scene/world.js';
 import { buildCrowd } from './scene/crowd.js';
 import { buildBallView } from './scene/ball.js';
 import { ROSTER, buildCharacter, getCharacter, disposeCharacter } from './scene/characters.js';
-import { Match } from './game/match.js';
+import { Match, SMASH } from './game/match.js';
 import { SIDE, clamp, lerp } from './game/constants.js';
 import { Sound } from './audio.js';
 import { Input } from './input.js';
 import { Screens } from './ui/screens.js';
 import { makePortraits } from './scene/portraits.js';
-import { CROWD_LEVELS, loadSettings, saveSettings } from './settings.js';
+import { CROWD_LEVELS, hasSavedSettings, loadSettings, saveSettings } from './settings.js';
 import { lineFor, playerLines } from './game/talk.js';
 
 performance.mark('cod:js');
@@ -35,16 +35,21 @@ const canvas = document.getElementById('scene');
 const touchLayer = document.getElementById('touch');
 const uiRoot = document.getElementById('ui');
 
-const lowPower = (navigator.hardwareConcurrency || 4) <= 4 && matchMedia('(pointer: coarse)').matches;
+// Phones and tablets get the lighter setup (lower resolution cap, smaller shadow map)
+// whatever their core count: fill rate, not the CPU, is what makes them stutter.
+const touchDevice = matchMedia('(pointer: coarse)').matches;
+const lowPower = touchDevice && (navigator.hardwareConcurrency || 4) <= 4;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.5 : 2));
+const quality = { ratio: Math.min(window.devicePixelRatio || 1, lowPower ? 1.25 : touchDevice ? 1.5 : 2), slow: 0, avg: 1 / 60, settle: 3, shadows: true };
+renderer.setPixelRatio(quality.ratio);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
-const world = buildWorld(scene, { quality: lowPower ? 'medium' : 'high' });
+const world = buildWorld(scene, { quality: touchDevice ? 'medium' : 'high' });
 bootProgress(0.55, 'Filling the stands...');
 await nextFrame();
 const crowd = buildCrowd(scene);
@@ -63,6 +68,29 @@ reachRing.renderOrder = 2;
 reachRing.visible = false;
 scene.add(reachRing);
 
+// Timing ring: closes in on the reach ring as the ball arrives. Swing when they meet.
+const timingRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.9, 0.95, 48),
+  new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }),
+);
+timingRing.rotation.x = -Math.PI / 2;
+timingRing.renderOrder = 2;
+timingRing.visible = false;
+scene.add(timingRing);
+
+// Glowing auras under players while a timed power (Zoomies, The Wall) is running.
+const auras = [0, 1].map(() => {
+  const m = new THREE.Mesh(
+    new THREE.RingGeometry(0.55, 1.05, 40),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }),
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.renderOrder = 2;
+  m.visible = false;
+  scene.add(m);
+  return m;
+});
+
 const sound = new Sound();
 // Portraits are drawn after the game is on screen; see ensurePortraits().
 const portraits = {};
@@ -70,6 +98,8 @@ const screens = new Screens(uiRoot, { sound, portraits });
 
 const prefs = loadPrefs();
 const config = loadSettings();
+// First visit with reduced motion asked for in the system settings: no camera shake.
+if (reducedMotion && !hasSavedSettings()) config.shake = false;
 const app = {
   mode: 'title',
   match: null,
@@ -85,6 +115,8 @@ const app = {
   lastTaunt: -10,
   orbit: 0,
   shake: 0,
+  hitStop: 0,
+  needsRender: true,
   hits: 0,
   camPos: new THREE.Vector3(0, 6, 14),
   camLook: new THREE.Vector3(0, 0, -1),
@@ -117,6 +149,7 @@ const input = new Input(touchLayer, {
     else pause();
   },
   onTaunt: () => toggleTaunt(),
+  onPower: () => humanPower(),
   onTauntPick: (i) => {
     if (!app.tauntMenu) return false;
     const lines = playerLines(app.awayDef.species);
@@ -142,6 +175,18 @@ function applyConfig() {
   app.settings.difficulty = c.difficulty;
 }
 applyConfig();
+
+// ------------------------------------------------------------------ powers
+
+function humanPower() {
+  if (!app.match || app.paused || app.mode !== 'playing') return;
+  sound.unlock();
+  app.match.usePower(SIDE.HOME);
+}
+
+function buzz(ms) {
+  if (app.config.haptics && navigator.vibrate) navigator.vibrate(ms);
+}
 
 // ------------------------------------------------------------------ trash talk
 
@@ -192,11 +237,13 @@ function updateBubbles() {
     const def = b.side === SIDE.HOME ? app.homeDef : app.awayDef;
     const pos = project(p.x, 2.05 * (def.scale || 1), p.z);
     // Keep the bubble on screen; the tail still points at the speaker.
-    const half = b.el.offsetWidth / 2;
+    // Measure once: reading layout every frame forces the browser to recalculate it.
+    if (!b.w) b.w = b.el.offsetWidth;
+    const half = b.w / 2;
     const x = Math.max(half + 8, Math.min(window.innerWidth - half - 8, pos.x));
     b.el.style.left = `${x}px`;
     b.el.style.top = `${pos.y}px`;
-    b.el.style.setProperty('--tail', `${Math.max(16, Math.min(b.el.offsetWidth - 16, half + pos.x - x))}px`);
+    b.el.style.setProperty('--tail', `${Math.max(16, Math.min(b.w - 16, half + pos.x - x))}px`);
     return true;
   });
 }
@@ -330,6 +377,7 @@ function startGame() {
     onPause: pause,
     stickHint: touchFirst && app.config.movement === 'manual',
     onTaunt: app.config.talk ? () => toggleTaunt() : null,
+    onPower: () => humanPower(),
   });
   screens.updateScore(app.match.rules.score, app.match.rules.server, app.match.rules.call());
   crowd.setBase(0.1);
@@ -361,7 +409,10 @@ function setupMatch(home, away, { difficulty, length, demo }) {
   rh.root.traverse((o) => o.isMesh && (o.castShadow = o.castShadow));
   scene.add(rh.root, ra.root);
   app.rigs = [rh, ra];
+  // Give the near player its own fadeable materials now, not mid-rally.
+  if (!demo) rh.setFade(0.99);
   app.match.on(onMatchEvent);
+  warmUp();
   if (demo) app.match.start();
   ballView.clearTrail();
 }
@@ -370,6 +421,7 @@ function pause() {
   if (app.mode !== 'playing' || app.paused) return;
   closeTaunt();
   app.paused = true;
+  app.needsRender = true;
   input.enabled = false;
   app.match?.setManualMove(null);
   app.pauseEl = screens.pause({
@@ -409,19 +461,55 @@ function onMatchEvent(type, d) {
   switch (type) {
     case 'hit': {
       sound.paddle(clamp(d.speed / 20, 0.2, 1));
-      ballView.puff(d.x, d.y, d.z, 0xffffff, false);
-      if (d.speed > 17 && app.config.shake) app.shake = 0.12;
+      const hitter = d.side === SIDE.HOME ? m.home : m.away;
+      const powerColor = d.special ? hitter.power.color : null;
+      ballView.puff(d.x, d.y, d.z, powerColor ?? 0xffffff, false);
+      ballView.setPower(powerColor);
+      const smash = d.kind === 'smash';
+      if ((d.speed > 17 || smash || d.special === 'rocket') && app.config.shake) app.shake = smash ? 0.18 : 0.12;
+      // A hair of hit-stop sells perfect contact, smashes and power shots.
+      if (playing && (d.special || smash || (d.human && d.timing === 'perfect'))) app.hitStop = d.special || smash ? 0.08 : 0.05;
+      if (playing && d.human) buzz(d.timing === 'perfect' || d.special || smash ? 24 : 10);
+      if (smash) {
+        crowd.cheer(0.7);
+        if (playing) sound.cheer(0.35);
+      }
       if (playing && d.human) {
         app.hits++;
         const pos = project(m.home.x, 1.9, m.home.z);
-        const label = d.kind === 'serve' ? null : d.timing === 'perfect' ? 'Perfect!' : d.timing === 'early' ? 'Early!' : d.timing === 'late' ? 'Late!' : null;
-        const shotName = { dink: 'Dink', drive: 'Drive!', lob: 'Lob', serve: 'Serve' }[d.kind];
+        const label = d.kind === 'serve' ? null : d.timing === 'perfect' ? 'Perfect!' : d.timing === 'good' ? 'Good' : d.timing === 'early' ? 'Early!' : d.timing === 'late' ? 'Late!' : null;
+        const shotName = { dink: 'Dink', drive: 'Drive!', lob: 'Lob', serve: 'Serve', smash: 'SMASH!' }[d.kind];
         if (label) screens.popup(label, pos.x, pos.y - 30, d.timing);
-        if (shotName && d.kind !== 'serve') screens.popup(shotName, pos.x, pos.y + 4, '');
+        if (shotName && d.kind !== 'serve') screens.popup(shotName, pos.x, pos.y + 4, smash ? 'smash' : '');
       }
       if (playing) updateHint();
       break;
     }
+    case 'power': {
+      const who = d.side === SIDE.HOME ? app.homeDef : app.awayDef;
+      const rig = app.rigs[d.side === SIDE.HOME ? 0 : 1];
+      rig.setMood('cheer', 0.5);
+      if (playing) {
+        sound.cheer(0.35);
+        screens.callout(`${d.power.name}!`, d.human ? 'good power' : 'bad power', d.human ? d.power.blurb : `${who.name} powers up`);
+        if (d.human) buzz(30);
+      }
+      break;
+    }
+    case 'energy-full':
+      if (playing && d.side === SIDE.HOME) {
+        sound.ui();
+        const pos = project(m.home.x, 2.2, m.home.z);
+        screens.popup('Power ready!', pos.x, pos.y, 'perfect');
+      }
+      break;
+    case 'fever':
+      crowd.cheer(0.8);
+      if (playing) {
+        sound.cheer(0.5);
+        screens.callout('Rally fever!', 'fever', `${d.rally} shots: energy boost`);
+      }
+      break;
     case 'whiff':
       if (playing) {
         const pos = project(m.home.x, 1.9, m.home.z);
@@ -469,6 +557,7 @@ function onMatchEvent(type, d) {
       break;
     case 'serve-ready':
       ballView.clearTrail();
+      ballView.setPower(null);
       if (playing) {
         updateHint();
         sound.say(umpireCall(m));
@@ -550,6 +639,30 @@ function updateHint() {
 
 // ------------------------------------------------------------------ rendering
 
+/**
+ * Compiles shaders for everything in the scene, hidden things included (the landing
+ * marker, timing ring, trails, auras). Otherwise each one compiles the first time it
+ * appears, which is exactly the mid-rally stutter you feel on a phone.
+ */
+function warmUp() {
+  const hidden = [];
+  scene.traverse((o) => {
+    if (!o.visible) {
+      hidden.push(o);
+      o.visible = true;
+    }
+  });
+  let ready;
+  try {
+    ready = Promise.resolve(renderer.compileAsync(scene, camera)).catch(() => {});
+  } catch {
+    ready = Promise.resolve();
+  }
+  // compile() walks the scene synchronously, so visibility can be restored right away.
+  for (const o of hidden) o.visible = false;
+  return ready;
+}
+
 const tmp = new THREE.Vector3();
 function project(x, y, z) {
   tmp.set(x, y, z).project(camera);
@@ -565,7 +678,10 @@ function resize() {
   camera.fov = camera.aspect >= 1.2 ? 46 : camera.aspect >= 0.8 ? 56 : 66;
   camera.updateProjectionMatrix();
 }
-window.addEventListener('resize', resize);
+window.addEventListener('resize', () => {
+  resize();
+  app.needsRender = true;
+});
 resize();
 
 function syncRig(rig, p, ball, dt) {
@@ -594,6 +710,9 @@ function syncRig(rig, p, ball, dt) {
   rig.update(dt);
 }
 
+const camDesired = new THREE.Vector3();
+const camLookDesired = new THREE.Vector3();
+
 function updateCamera(dt) {
   const m = app.match;
   const aspect = camera.aspect;
@@ -607,11 +726,13 @@ function updateCamera(dt) {
   } else {
     const hx = m.home.x;
     const portrait = aspect < 0.8;
-    const back = portrait ? 7.6 : aspect < 1.2 ? 7.2 : 6.6;
-    const up = portrait ? 6.2 : 5.2;
-    const desired = new THREE.Vector3(hx * 0.3 + m.ball.p.x * 0.08, up, Math.max(m.home.z, 5.4) + back);
-    app.camPos.lerp(desired, Math.min(1, dt * 3));
-    app.camLook.lerp(new THREE.Vector3(hx * 0.18 + m.ball.p.x * 0.1, 0, portrait ? -1.4 : -1.9), Math.min(1, dt * 3));
+    // Higher and a touch further back than before, so your own player hides less of the court.
+    const back = portrait ? 7.8 : aspect < 1.2 ? 7.4 : 6.9;
+    const up = portrait ? 6.8 : 6.1;
+    camDesired.set(hx * 0.3 + m.ball.p.x * 0.08, up, Math.max(m.home.z, 5.4) + back);
+    app.camPos.lerp(camDesired, Math.min(1, dt * 3));
+    camLookDesired.set(hx * 0.18 + m.ball.p.x * 0.1, 0, portrait ? -1.7 : -2.3);
+    app.camLook.lerp(camLookDesired, Math.min(1, dt * 3));
     camera.position.copy(app.camPos);
   }
   if (app.shake > 0) {
@@ -625,34 +746,115 @@ function updateCamera(dt) {
 let last = performance.now();
 let elapsed = 0;
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const raw = (now - last) / 1000;
+  const dt = Math.min(0.05, raw);
   last = now;
   elapsed += dt;
   const m = app.match;
   const frozen = app.paused;
   if (m && !frozen) {
-    m.update(dt);
-    syncRig(app.rigs[0], m.home, m.ball, dt);
-    syncRig(app.rigs[1], m.away, m.ball, dt);
-    const fast = m.state === 'rally' && Math.hypot(m.ball.v.x, m.ball.v.z) > 9;
-    ballView.sync(m.ball, dt, fast);
+    // Hit-stop: the rally freezes for a few frames on big contact; the world keeps breathing.
+    const stopped = app.hitStop > 0;
+    if (stopped) app.hitStop -= dt;
+    else m.update(dt);
+    const rdt = stopped ? 0 : dt;
+    syncRig(app.rigs[0], m.home, m.ball, rdt);
+    syncRig(app.rigs[1], m.away, m.ball, rdt);
+    const fast = m.state === 'rally' && (Math.hypot(m.ball.v.x, m.ball.v.z) > 9 || ballView.powered);
+    ballView.sync(m.ball, rdt, fast);
     crowd.watch(m.ball.p.x);
     updateMarkers(m);
+    updateAuras(m, elapsed);
     updateBubbles();
+    if (app.mode === 'playing') screens.updateEnergy(m.home, m.away);
   }
   if (!frozen) {
     world.update(elapsed, dt);
     crowd.update(elapsed, dt);
     ballView.update(dt, camera);
     updateCamera(dt);
+    if (m) updateNearFade(m, dt);
+    adaptQuality(raw);
   }
-  renderer.render(scene, camera);
+  // While paused the picture doesn't change, so don't keep the GPU busy redrawing it.
+  if (!frozen || app.needsRender) {
+    renderer.render(scene, camera);
+    app.needsRender = false;
+  }
   requestAnimationFrame(frame);
+}
+
+/**
+ * Fades your own player when they stand between the camera and the ball,
+ * so you can always see what's coming.
+ */
+function updateNearFade(m, dt) {
+  const rig = app.rigs?.[0];
+  if (!rig) return;
+  let target = 1;
+  if (app.mode === 'playing' && m.state !== 'serve') {
+    const me = m.home;
+    const s = app.homeDef.scale || 1;
+    const feet = project(me.x, 0, me.z);
+    const head = project(me.x, 2.0 * s, me.z);
+    const side = project(me.x + 0.65 * s, 1, me.z);
+    const mid = project(me.x, 1, me.z);
+    const half = Math.abs(side.x - mid.x);
+    const b = project(m.ball.p.x, m.ball.p.y, m.ball.p.z);
+    const behind = m.ball.p.z < me.z - 0.2; // further from the camera than the player
+    if (behind && Math.abs(b.x - feet.x) < half && b.y > head.y && b.y < feet.y) target = 0.38;
+  }
+  const cur = rig.fade ?? 1;
+  rig.setFade(cur + (target - cur) * Math.min(1, dt * 12));
+}
+
+function updateAuras(m, t) {
+  [m.home, m.away].forEach((p, i) => {
+    const a = auras[i];
+    const on = !!p.boost && m.time <= p.boost.until && app.mode !== 'title';
+    a.visible = on;
+    if (!on) return;
+    a.material.color.set(p.power.color);
+    a.position.set(p.x, 0.03, p.z);
+    a.scale.setScalar(1 + Math.sin(t * 10) * 0.08);
+    a.material.opacity = 0.35 + Math.sin(t * 10) * 0.15;
+  });
+}
+
+/**
+ * Keeps the frame rate up on slower devices: if frames stay slow for a couple of
+ * seconds, render at a lower resolution, and as a last step turn off shadows.
+ */
+function adaptQuality(raw) {
+  if (document.hidden || raw > 0.25) return; // tab switches and hiccups aren't slowness
+  if (quality.settle > 0) {
+    quality.settle -= raw;
+    return;
+  }
+  quality.avg += (raw - quality.avg) * 0.05;
+  if (quality.avg > 1 / 45) quality.slow += raw;
+  else quality.slow = Math.max(0, quality.slow - raw * 0.5);
+  if (quality.slow < 2.5) return;
+  quality.slow = 0;
+  quality.settle = 2;
+  quality.avg = 1 / 60;
+  if (quality.ratio > 1) {
+    quality.ratio = Math.max(1, quality.ratio - 0.25);
+    renderer.setPixelRatio(quality.ratio);
+    resize();
+  } else if (quality.shadows) {
+    quality.shadows = false;
+    renderer.shadowMap.enabled = false;
+    scene.traverse((o) => {
+      if (o.material) for (const mat of [].concat(o.material)) mat.needsUpdate = true;
+    });
+  }
 }
 
 function updateMarkers(m) {
   const playing = app.mode === 'playing';
   reachRing.visible = playing && m.state !== 'over';
+  timingRing.visible = false;
   if (!playing) {
     ballView.hideMarker();
     return;
@@ -661,8 +863,21 @@ function updateMarkers(m) {
   reachRing.position.set(me.x, 0.035, me.z);
   reachRing.scale.setScalar(m.reachOf(me) / 0.95);
   const inReach = !!m.canReach(me);
-  reachRing.material.color.set(inReach ? 0x7dff8a : 0xffffff);
+  // Orange means the ball is high enough to smash.
+  const smashable = inReach && m.ball.p.y >= SMASH.HEIGHT;
+  reachRing.material.color.set(smashable ? 0xff7a59 : inReach ? 0x7dff8a : 0xffffff);
   reachRing.material.opacity = inReach ? 0.85 : 0.3;
+  // Timing cue: starts wide and shrinks onto the reach ring at the moment of contact.
+  const eta = me.eta;
+  if (m.state === 'rally' && eta !== null && eta > -0.05 && eta < 0.7 && !me.letGo) {
+    const r = m.reachOf(me) / 0.95;
+    timingRing.visible = true;
+    timingRing.position.set(me.x, 0.04, me.z);
+    timingRing.scale.setScalar(r * (1 + Math.max(0, eta) * 2.2));
+    const sweet = Math.abs(eta) < 0.12;
+    timingRing.material.color.set(sweet ? 0x7dff8a : 0xffd23f);
+    timingRing.material.opacity = sweet ? 1 : 0.75;
+  }
   // Show where the ball will land when it is coming our way.
   const incoming = m.state === 'rally' && m.rules.rally.lastHitter === SIDE.AWAY && m.rules.rally.bounces[SIDE.HOME] === 0;
   if (incoming && m.path && app.config.marker) {
@@ -687,7 +902,7 @@ await nextFrame();
 try {
   resize();
   updateCamera(0);
-  await renderer.compileAsync(scene, camera);
+  await warmUp();
 } catch {
   // Older browsers: shaders compile on the first frame instead.
 }
@@ -712,5 +927,5 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   });
 }
 
-// Handy for automated checks; exposes nothing sensitive.
-window.__cod = app;
+// Handy for local debugging only; never shipped in the production build.
+if (import.meta.env.DEV) window.__cod = Object.assign(app, { renderer });

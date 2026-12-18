@@ -13,6 +13,7 @@ export const DEFAULTS = {
   talk: true, // trash talk quick-chat and opponent replies
   marker: true, // landing guide: a ring where incoming balls will land
   shake: true, // camera shake on smashes
+  haptics: true, // a short buzz on hits, on phones that support it
 };
 
 const pick = (v, options, fallback) => (options.includes(v) ? v : fallback);
@@ -35,7 +36,17 @@ export function loadSettings() {
     talk: typeof raw.talk === 'boolean' ? raw.talk : DEFAULTS.talk,
     marker: typeof raw.marker === 'boolean' ? raw.marker : DEFAULTS.marker,
     shake: typeof raw.shake === 'boolean' ? raw.shake : DEFAULTS.shake,
+    haptics: typeof raw.haptics === 'boolean' ? raw.haptics : DEFAULTS.haptics,
   };
+}
+
+/** True if the player has saved settings before (so defaults can follow system preferences). */
+export function hasSavedSettings() {
+  try {
+    return localStorage.getItem(KEY) !== null;
+  } catch {
+    return false;
+  }
 }
 
 export function saveSettings(s) {

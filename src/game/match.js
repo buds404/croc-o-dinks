@@ -1,6 +1,7 @@
 import { BALL, COURT, SIDE, clamp, inKitchen, isInCourt, rand, sideOfZ } from './constants.js';
 import { predictPath, solveShot, stepBall } from './physics.js';
 import { Rules } from './rules.js';
+import { ENERGY, WIGGLE, powerFor } from './powers.js';
 
 export const DIFFICULTY = {
   rookie: { label: 'Rookie', reaction: 0.34, speed: 0.85, error: 0.6, smart: 0.35, readsOut: 0.35, pace: 0.8 },
@@ -12,7 +13,12 @@ const STEP = 1 / 120;
 const ARM_WINDOW = 1.0; // how long a swipe stays "armed" waiting for the ball
 const HUMAN_REACH_BONUS = 0.4; // a forgiving hitbox for the person playing
 const WINDUP_TIME = 0.38; // start the backswing this long before contact
-const GOOD_TIMING = 0.5;
+// Timing: how long before contact the swing was pressed. A tight sweet spot right at
+// contact is "perfect"; a bit earlier is "good"; holding a swing for ages is "early".
+export const TIMING = { PERFECT: 0.16, GOOD: 0.38 };
+// Smash: any drive (or smart shot) at a ball above this height becomes an overhead smash.
+export const SMASH = { HEIGHT: 1.2 };
+const TIMING_QUALITY = { perfect: 1, good: 0.85, early: 0.62, late: 0.6 };
 const HIT_MIN_Y = 0.06;
 const HIT_MAX_Y = 2.3;
 
@@ -45,6 +51,15 @@ class Player {
     this.lastManual = -10;
     this.letGo = false;
     this.facing = side === SIDE.HOME ? Math.PI : 0;
+    this.energy = 0; // 0..1, power ready at 1
+    this.power = powerFor(def.id);
+    this.boost = null; // active timed power: { until, speed, reach }
+    this.powerShot = null; // armed shot power: 'rocket' | 'feather' | 'wiggle'
+    this.eta = null; // seconds until an incoming ball reaches this player's line
+  }
+
+  get powerReady() {
+    return this.energy >= 1 && !this.powerShot;
   }
 
   get inKitchen() {
@@ -73,7 +88,7 @@ export class Match {
     this.lastHitTime = 0;
     this.pathAt = 0;
     this.path = null;
-    this.stats = { rally: 0, longestRally: 0, homeWinners: 0, awayWinners: 0, homeErrors: 0, awayErrors: 0, dinks: 0, drives: 0 };
+    this.stats = { rally: 0, longestRally: 0, homeWinners: 0, awayWinners: 0, homeErrors: 0, awayErrors: 0, dinks: 0, drives: 0, homePerfect: 0, powers: 0, smashes: 0 };
     this.acc = 0;
   }
 
@@ -143,8 +158,11 @@ export class Match {
     const target = { x: x + rand(-err, err), z: z + rand(-err, err) * 0.8 };
     const from = { ...this.ball.p, y: 0.55 };
     this.ball.p = from;
-    const { v } = solveShot(from, target, 1.4 - power * 0.15, 0.25);
-    this.launch(server, v, 'serve', 1);
+    // Shot powers carry over to the serve: a rocket serve is fast, a wiggle serve wobbles.
+    const special = server.powerShot === 'feather' ? null : server.powerShot;
+    if (special) server.powerShot = null;
+    const { v } = solveShot(from, target, (1.4 - power * 0.15) / (special === 'rocket' ? 1.35 : 1), 0.25);
+    this.launch(server, v, 'serve', 1, null, special);
   }
 
   // ---------------------------------------------------------------- input
@@ -171,6 +189,40 @@ export class Match {
     if (dir) this.home.lastManual = this.time;
   }
 
+  // ---------------------------------------------------------------- energy and powers
+
+  addEnergy(p, amount) {
+    const before = p.energy;
+    p.energy = clamp(p.energy + amount, 0, 1);
+    if (before < 1 && p.energy >= 1) this.emit('energy-full', { side: p.side });
+  }
+
+  /** Fires a player's power if their meter is full. Returns true if it fired. */
+  usePower(side) {
+    const p = this.player(side);
+    if (!p.powerReady || (this.state !== 'rally' && this.state !== 'serve')) return false;
+    const pw = p.power;
+    p.energy = 0;
+    if (pw.type === 'timed') p.boost = { until: this.time + pw.duration, speed: pw.speed || 1, reach: pw.reach || 1 };
+    else p.powerShot = pw.shot;
+    if (p === this.home) this.stats.powers++;
+    this.emit('power', { side, power: pw, human: p === this.home });
+    return true;
+  }
+
+  boostOf(p, key) {
+    if (!p.boost) return 1;
+    if (this.time > p.boost.until) {
+      p.boost = null;
+      return 1;
+    }
+    return p.boost[key] || 1;
+  }
+
+  speedOf(p) {
+    return p.s.speed * (p.ai ? p.ai.speed : 1) * this.boostOf(p, 'speed');
+  }
+
   // ---------------------------------------------------------------- loop
 
   update(dt) {
@@ -189,6 +241,7 @@ export class Match {
       const server = this.player(this.rules.server);
       this.holdBall(server);
       if (server.ai && this.stateT > 1.1) {
+        if (server.powerReady && server.power.type === 'shot' && server.power.shot !== 'feather' && Math.random() < 0.5) this.usePower(server.side);
         this.state = 'rally';
         server.rigSwing = { side: 1, kind: 'serve' };
         this.serve(server);
@@ -273,7 +326,8 @@ export class Match {
     }
     p.letGo = false;
     const fh = p.side === SIDE.HOME ? 1 : -1; // forehand side in world x
-    const speed = p.s.speed * (p.ai ? p.ai.speed : 1);
+    const speed = this.speedOf(p);
+    const minH = this.ball.soft ? 0.08 : 0.18;
     let best = null;
     let fallback = null;
     for (const s of path) {
@@ -283,15 +337,18 @@ export class Match {
       if (volley && !volleyOk) continue;
       if (volley && Math.abs(s.p.z) < COURT.KITCHEN + 0.25) continue;
       const h = s.p.y;
-      if (h < 0.18 || h > 1.6) continue;
+      // Up at the net, a high ball is a smash chance, so it's worth reaching up for.
+      const overhead = volley && volleyOk && Math.abs(s.p.z) < 4.6;
+      if (h < minH || h > (overhead ? 2.1 : 1.6)) continue;
       const sx = s.p.x - fh * 0.42;
       const sz = s.p.z + p.side * 0.12;
       const dist = Math.hypot(sx - p.x, sz - p.z);
-      const need = Math.max(0, dist - p.s.reach * 0.6) / speed;
+      const need = Math.max(0, dist - this.reachOf(p) * 0.6) / speed;
       const t = s.t - (this.time - this.pathAt);
       if (t < 0) continue;
       const prefersVolley = volley && Math.abs(p.z) < COURT.KITCHEN + 1.2 ? 0.5 : 0;
-      const score = -Math.abs(h - 0.85) * 1.3 - t * 0.35 + prefersVolley - (volley ? 0.1 : 0);
+      const smashChance = overhead && h >= SMASH.HEIGHT ? 1.2 + Math.abs(h - 0.85) * 1.3 : 0;
+      const score = -Math.abs(h - 0.85) * 1.3 - t * 0.35 + prefersVolley - (volley ? 0.1 : 0) + smashChance;
       if (need <= t + 0.02) {
         if (!best || score > best.score) best = { x: sx, z: sz, volley, score };
       } else if (!fallback || need - t < fallback.deficit) {
@@ -310,7 +367,7 @@ export class Match {
   move(p, dt) {
     let tx = p.target.x;
     let tz = p.target.z;
-    const speed = p.s.speed * (p.ai ? p.ai.speed : 1);
+    const speed = this.speedOf(p);
     let dx;
     let dz;
     const manualActive = p.manual && (p.manual.x || p.manual.z);
@@ -369,12 +426,14 @@ export class Match {
    */
   updateWindup(p) {
     p.windup = null;
+    p.eta = null;
     const r = this.rules;
     const b = this.ball;
     if (r.rally.lastHitter !== -p.side || b.netHit || p.letGo) return;
     // Seconds until the ball reaches the player's line.
     const dz = p.z - b.p.z;
     const eta = Math.sign(dz) === Math.sign(b.v.z) && Math.abs(b.v.z) > 0.2 ? dz / b.v.z : 9;
+    p.eta = eta;
     const lateral = Math.abs(b.p.x + b.v.x * Math.max(0, eta) - p.x);
     if (eta > WINDUP_TIME || eta < -0.3 || lateral > this.reachOf(p) + 0.8) return;
     const mustBounce = r.rally.bounces[p.side] === 0 && !r.volleyAllowed();
@@ -384,12 +443,13 @@ export class Match {
       if (!p.nextIntent) p.nextIntent = this.aiIntent(p);
       kind = p.nextIntent.kind;
     } else if (p.armed) kind = p.armed.kind;
+    if (b.p.y >= SMASH.HEIGHT - 0.1 && (kind === 'drive' || kind === 'auto')) kind = 'smash';
     p.windSide = this.swingSide(p);
     p.windup = { side: p.windSide, kind };
   }
 
   reachOf(p) {
-    return p.s.reach + (p.ai ? 0 : HUMAN_REACH_BONUS);
+    return p.s.reach * this.boostOf(p, 'reach') + (p.ai ? 0 : HUMAN_REACH_BONUS);
   }
 
   canReach(p) {
@@ -426,15 +486,23 @@ export class Match {
     const ripe = reach.dz < 0.3 || this.ball.p.y < 0.2 || (reach.d > this.reachOf(me) * 0.85 && reach.dz < 0.6);
     if (!ripe && !fromInput) return;
     if (!ripe && fromInput && reach.dz > 1.1) return;
-    let quality = age <= GOOD_TIMING ? 1 : 0.65;
-    let timing = age <= GOOD_TIMING ? 'perfect' : 'early';
-    if (reach.dz < -0.25) {
-      quality = Math.min(quality, 0.6);
-      timing = 'late';
-    }
+    const timing = this.judgeTiming(age, reach, ripe);
     const intent = me.armed;
     me.armed = null;
-    this.strike(me, intent, quality, timing, reach);
+    this.strike(me, intent, TIMING_QUALITY[timing], timing, reach);
+  }
+
+  /**
+   * Rates a human swing. `age` is how long the swing was held before contact.
+   * Swatting at a ball that is still well in front also counts as early,
+   * and reaching back for one that has passed is late.
+   */
+  judgeTiming(age, reach, ripe) {
+    if (reach.dz < -0.25) return 'late';
+    if (!ripe && reach.dz > 0.55) return 'early';
+    if (age <= TIMING.PERFECT) return 'perfect';
+    if (age <= TIMING.GOOD) return 'good';
+    return 'early';
   }
 
   tryAiHit() {
@@ -482,9 +550,15 @@ export class Match {
     const h = from.y;
     const fromDeep = Math.abs(from.z) > 4.6;
     let kind = intent.kind;
+    const special = p.powerShot;
+    p.powerShot = null;
+    if (special === 'rocket') kind = 'drive';
+    if (special === 'feather') kind = 'dink';
+    const overhead = h >= SMASH.HEIGHT && !special;
 
     if (kind === 'auto') {
-      if (h > 1.15 && !fromDeep) kind = 'drive';
+      if (overhead) kind = 'smash';
+      else if (h > 1.15 && !fromDeep) kind = 'drive';
       else if (r.rally.hits === 2 && fromDeep) kind = 'dink'; // third-shot drop
       else if (Math.abs(opp.z) < 3.6) kind = 'dink';
       else kind = fromDeep ? 'drive' : 'dink';
@@ -503,8 +577,21 @@ export class Match {
     let clearance = 0.12;
     const power = clamp(intent.power ?? 0.6, 0, 1);
     const pace = p.s.pace * (p.ai ? p.ai.pace : 1);
+    if (kind === 'drive' && overhead) kind = 'smash';
 
-    if (kind === 'dink') {
+    if (kind === 'smash') {
+      // Overhead smash: hammered down steeply and fast. From the back of the court it's a gamble.
+      target = { x: toX(aim, 2.85), z: dir * rand(2.8, 5.2) };
+      const dist = Math.hypot(target.x - from.x, target.z - from.z);
+      T = dist / (pace * 1.55 * (0.85 + power * 0.25));
+      clearance = 0.04;
+    } else if (special === 'feather') {
+      // Kitchen Magic: tucked into a kitchen corner, away from the opponent.
+      const corner = -Math.sign(opp.x * side || rand(-1, 1));
+      target = { x: toX(corner * rand(0.75, 0.95), 2.75), z: dir * rand(0.8, 1.4) };
+      T = 1.0 + Math.hypot(target.x - from.x, target.z - from.z) * 0.05;
+      clearance = 0.08;
+    } else if (kind === 'dink') {
       const depth = rand(0.7, 1.7);
       target = { x: toX(aim, 2.75), z: dir * depth };
       const dist = Math.hypot(target.x - from.x, target.z - from.z);
@@ -517,13 +604,14 @@ export class Match {
       clearance = 1.4;
     } else {
       // Drive: deep and fast. High balls near the net get put away downwards.
-      const smash = h > 1.15 && !fromDeep;
-      const depth = smash ? rand(3.0, 5.5) : rand(4.8, 6.5) - (1 - power) * 0.8;
+      const putAway = h > 1.15 && !fromDeep;
+      const depth = putAway ? rand(3.0, 5.5) : rand(4.8, 6.5) - (1 - power) * 0.8;
       target = { x: toX(aim, 2.85), z: dir * depth };
       const dist = Math.hypot(target.x - from.x, target.z - from.z);
-      const speed = pace * (0.75 + power * 0.35) * (smash ? 1.25 : 1);
+      const rocket = special === 'rocket' ? 1.5 : 1;
+      const speed = pace * (0.75 + power * 0.35) * (putAway ? 1.25 : 1) * rocket;
       T = dist / speed;
-      clearance = smash ? 0.05 : 0.09;
+      clearance = putAway ? 0.05 : 0.09;
     }
 
     // Errors grow with bad timing, low control and difficult balls.
@@ -532,7 +620,9 @@ export class Match {
     const hard = (h < 0.25 ? 1.4 : 1) * (reach && reach.d > p.s.reach * 0.8 ? 1.25 : 1);
     // Long rallies build pressure, so even the best AI eventually cracks.
     const pressure = ai ? 1 + Math.max(0, this.stats.rally - 8) * 0.06 : 1;
-    const err = base * p.s.accuracy * (2 - quality) * hard * pressure * (kind === 'drive' ? 1.15 : 0.8);
+    const sharp = special === 'rocket' || special === 'feather' ? 0.2 : 1; // power shots don't miss much
+    const shotRisk = kind === 'smash' ? (fromDeep ? 1.6 : 0.9) : kind === 'drive' ? 1.15 : 0.8;
+    const err = base * p.s.accuracy * (2 - quality) * hard * pressure * shotRisk * sharp;
     target.x += gauss() * err;
     target.z += gauss() * err * (kind === 'dink' ? 0.6 : 1);
     clearance -= Math.max(0, gauss()) * err * 0.25;
@@ -548,15 +638,19 @@ export class Match {
     p.rigSwing = { side: this.swingSide(p), kind, dx: b.p.x - p.x };
     if (kind === 'dink') this.stats.dinks += p === this.home ? 1 : 0;
     if (kind === 'drive') this.stats.drives += p === this.home ? 1 : 0;
-    this.launch(p, v, kind, quality, timing);
+    if (kind === 'smash') this.stats.smashes += p === this.home ? 1 : 0;
+    this.launch(p, v, kind, quality, timing, special);
     if (fault) this.handleFault(fault);
   }
 
-  launch(p, v, kind, quality, timing = null) {
+  launch(p, v, kind, quality, timing = null, special = null) {
     const b = this.ball;
     b.v = { ...v };
     b.netHit = false;
     b.resting = false;
+    b.soft = special === 'feather';
+    // Wiggle direction alternates so it isn't always the same way.
+    b.wiggle = special === 'wiggle' ? { A: WIGGLE.A * (Math.random() < 0.5 ? -1 : 1), W: WIGGLE.W, t: 0 } : null;
     if (kind === 'serve') {
       this.rules.onHit(p.side, { bounced: true, feetInKitchen: false });
     }
@@ -566,12 +660,32 @@ export class Match {
     this.stats.rally++;
     const speed = Math.hypot(v.x, v.y, v.z);
     const land = this.path.find((s) => s.bounces >= 1);
-    this.emit('hit', { side: p.side, kind, quality, timing, speed, human: p === this.home, land: land ? land.p : null, x: b.p.x, y: b.p.y, z: b.p.z });
+    this.emit('hit', { side: p.side, kind, quality, timing, special, speed, human: p === this.home, land: land ? land.p : null, x: b.p.x, y: b.p.y, z: b.p.z });
     for (const q of this.players) {
       q.plan = null;
       q.nextIntent = null;
       q.windup = null;
     }
+    if (p === this.home && timing === 'perfect') this.stats.homePerfect++;
+    this.chargeEnergy(p, timing);
+    this.aiMaybePower(this.player(-p.side));
+  }
+
+  chargeEnergy(p, timing) {
+    const perfect = timing === 'perfect' || (timing === 'ai' && Math.random() < 0.3);
+    this.addEnergy(p, ENERGY.HIT + (perfect ? ENERGY.PERFECT : 0));
+    // Rally fever: long rallies charge both players in bursts.
+    const n = this.stats.rally;
+    if (n >= ENERGY.FEVER_AT && (n - ENERGY.FEVER_AT) % ENERGY.FEVER_EVERY === 0) {
+      for (const q of this.players) this.addEnergy(q, ENERGY.FEVER);
+      this.emit('fever', { rally: n });
+    }
+  }
+
+  /** The AI fires its power on an incoming ball now and then, smarter AIs more often. */
+  aiMaybePower(p) {
+    if (!p.ai || !p.powerReady) return;
+    if (Math.random() < 0.25 + p.ai.smart * 0.45) this.usePower(p.side);
   }
 
   // ---------------------------------------------------------------- points
@@ -593,6 +707,7 @@ export class Match {
 
   finishPoint() {
     const fault = this.lastFault;
+    this.addEnergy(this.player(-fault.winner), ENERGY.LOST_POINT);
     const res = this.rules.award(fault);
     this.emit('point', { ...res, winner: fault.winner, score: { ...this.rules.score }, server: this.rules.server, call: this.rules.call() });
     if (res.gameOver) {

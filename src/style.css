@@ -299,12 +299,28 @@ body.playing #touch {
 /* ---------- character select ---------- */
 .cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: clamp(8px, 1.5vw, 16px);
 }
 @media (max-aspect-ratio: 4/5) {
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Five players: the last card spans the row, portrait on the left, details on the right. */
+  .cards .card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 10px;
+    align-content: start;
+  }
+  .cards .card:last-child:nth-child(odd) .portrait {
+    grid-row: 1 / span 4;
+    aspect-ratio: 16 / 11;
+    align-self: center;
+  }
+  .cards .card:last-child:nth-child(odd) > :not(.portrait):not(.badge) {
+    grid-column: 2;
   }
 }
 .card {
@@ -352,6 +368,22 @@ body.playing #touch {
   font-size: 13px;
   opacity: 0.75;
   line-height: 1.1;
+}
+.card .power-line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #8a5a00;
+}
+.card .power-line svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: var(--sun);
 }
 .card .badge {
   position: absolute;
@@ -588,6 +620,21 @@ body.playing #touch {
 .callout.bad {
   color: #ff9d8a;
 }
+.callout.power {
+  top: 46%;
+  font-size: clamp(30px, 6.5vmin, 64px);
+}
+.callout.good.power {
+  color: #ffe27a;
+}
+.callout.bad.power {
+  color: #d9d2ff;
+}
+.callout.fever {
+  top: 20%;
+  font-size: clamp(28px, 6vmin, 58px);
+  color: #ffd23f;
+}
 .callout small {
   margin-top: 0.15em;
   display: block;
@@ -629,6 +676,10 @@ body.playing #touch {
 }
 .popup.perfect {
   color: var(--sun);
+}
+.popup.smash {
+  color: #ff7a59;
+  font-size: clamp(26px, 5vh, 42px);
 }
 .popup.early,
 .popup.late {
@@ -726,7 +777,7 @@ body.playing #touch {
 }
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 8px;
   margin-top: 12px;
 }
@@ -1032,4 +1083,127 @@ body.playing #touch {
   flex: 1;
   padding-right: 4px;
   touch-action: pan-y;
+}
+
+/* ---------- energy and powers ---------- */
+.sb-side {
+  position: relative;
+}
+.sb-energy {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 3px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(29, 42, 31, 0.45);
+  overflow: hidden;
+}
+.sb-energy i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 99px;
+  background: var(--sun);
+  transition: width 0.25s ease;
+}
+.sb-side.away .sb-energy i {
+  margin-left: auto; /* the away bar fills from the outside in, mirroring home */
+}
+.sb-energy.full i {
+  background: linear-gradient(90deg, #fff6a8, #ffd23f, #fff6a8);
+  background-size: 200% 100%;
+  animation: energy-shine 0.9s linear infinite;
+}
+.sb-energy.active i {
+  background: #fff6e0;
+}
+@keyframes energy-shine {
+  to {
+    background-position: -200% 0;
+  }
+}
+.power-btn {
+  --power: var(--sun);
+  position: absolute;
+  right: 70px;
+  bottom: calc(80px + var(--safe-bottom));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 52px;
+  padding: 0 14px 0 10px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  font: inherit;
+  font-family: 'Lilita One', system-ui, sans-serif;
+  font-size: 16px;
+  box-shadow: 0 4px 0 var(--ink);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none;
+}
+.power-btn svg {
+  width: 24px;
+  height: 24px;
+  fill: var(--power);
+}
+.power-btn kbd {
+  font: inherit;
+  font-size: 12px;
+  opacity: 0.6;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.power-btn.ready {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  background: var(--sun);
+  animation: power-pulse 0.9s ease-in-out infinite;
+}
+.power-btn.armed {
+  opacity: 1;
+  transform: none;
+  background: var(--power);
+  color: var(--cream);
+  -webkit-text-stroke: 3px var(--ink);
+  paint-order: stroke fill;
+}
+.power-btn.armed svg {
+  fill: var(--cream);
+}
+@keyframes power-pulse {
+  50% {
+    box-shadow: 0 4px 0 var(--ink), 0 0 0 7px rgba(255, 210, 63, 0.45);
+  }
+}
+@media (max-width: 640px) {
+  .power-btn span {
+    display: none;
+  }
+  .power-btn {
+    padding: 0 12px;
+  }
+}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  /* Callouts and popups still need to be readable, just without the bounce. */
+  .callout,
+  .popup {
+    animation: none !important;
+  }
 }

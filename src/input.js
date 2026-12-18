@@ -4,12 +4,14 @@
  *   swipe up, gently / J        -> dink
  *   swipe up, fast / K          -> drive
  *   swipe down / L              -> lob
- * Swipe sideways (or hold left/right) to aim. You move with WASD or the arrows on
+ * Swipe sideways (or hold Q / E) to aim. F fires your power when the meter is full.
+ * You move with WASD or the arrows on
  * desktop, or with the on-screen stick on the left of a touch screen. Auto-follow
  * movement is an option in Settings.
  */
 export class Input {
-  constructor(surface, { onShot, onMove, onPause, onMute, onTaunt, onTauntPick }) {
+  constructor(surface, { onShot, onMove, onPause, onMute, onTaunt, onTauntPick, onPower }) {
+    this.onPower = onPower;
     this.onTaunt = onTaunt;
     this.onTauntPick = onTauntPick;
     this.surface = surface;
@@ -135,9 +137,10 @@ export class Input {
     this.onShot?.(intent);
   }
 
+  /** Aim has its own keys, so you can run one way and still hit the other. */
   heldAim() {
-    const l = this.keys.has('ArrowLeft') || this.keys.has('KeyA');
-    const r = this.keys.has('ArrowRight') || this.keys.has('KeyD');
+    const l = this.keys.has('KeyQ');
+    const r = this.keys.has('KeyE');
     if (l && !r) return -0.85;
     if (r && !l) return 0.85;
     return null;
@@ -157,6 +160,14 @@ export class Input {
     if (!this.enabled) return;
     if (code === 'KeyT') {
       this.onTaunt?.();
+      return;
+    }
+    if (code === 'KeyF' || code === 'ShiftLeft' || code === 'ShiftRight') {
+      this.onPower?.();
+      return;
+    }
+    if (AIM_KEYS.has(code)) {
+      this.keys.add(code);
       return;
     }
     if (/^Digit[1-6]$/.test(code) && this.onTauntPick?.(Number(code.slice(5)) - 1)) return;
@@ -185,6 +196,7 @@ export class Input {
   }
 
   keyUp(e) {
+    if (AIM_KEYS.has(e.code)) this.keys.delete(e.code);
     if (MOVE_KEYS.has(e.code)) {
       this.keys.delete(e.code);
       this.emitMove();
@@ -203,6 +215,7 @@ export class Input {
   }
 }
 
+const AIM_KEYS = new Set(['KeyQ', 'KeyE']);
 const MOVE_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
 
 function clamp(v, a, b) {

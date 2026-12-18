@@ -2,8 +2,36 @@ import { h, icon, ICONS } from './dom.js';
 import { ROSTER } from '../scene/characters.js';
 import { DIFFICULTY } from '../game/match.js';
 import { SIDE } from '../game/constants.js';
+import { powerFor } from '../game/powers.js';
 
 const isTouch = () => matchMedia('(pointer: coarse)').matches;
+
+const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Makes an overlay behave as a modal dialog for keyboard and screen reader users:
+ * Tab and Shift+Tab cycle inside it instead of wandering off behind it.
+ */
+function modal(wrap, panel, label) {
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'true');
+  if (label) panel.setAttribute('aria-label', label);
+  wrap.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const items = [...panel.querySelectorAll(FOCUSABLE)].filter((el) => !el.disabled && el.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+  return wrap;
+}
 
 /** All the HTML overlays: menus, character select, HUD, pause and results. */
 export class Screens {
@@ -80,6 +108,7 @@ export class Screens {
       ...row('Trash talk', 'Quick-chat taunts, and your opponent talks back', chips('talk', [[true, 'On'], [false, 'Off']])),
       ...row('Landing guide', 'A ring shows where the ball will land', chips('marker', [[true, 'On'], [false, 'Off']])),
       ...row('Camera shake', null, chips('shake', [[true, 'On'], [false, 'Off']])),
+      ...row('Vibration', 'A short buzz when you hit, on phones that support it', chips('haptics', [[true, 'On'], [false, 'Off']])),
     );
     const paint = () => {
       for (const b of grid.querySelectorAll('.chip')) {
@@ -91,7 +120,7 @@ export class Screens {
     paint();
     const panel = h(
       'div',
-      { class: 'panel settings-panel', role: 'dialog', 'aria-label': 'Settings' },
+      { class: 'panel settings-panel' },
       h('h2', {}, 'Settings'),
       grid,
       h(
@@ -101,8 +130,9 @@ export class Screens {
         h('button', { class: 'btn coral', onclick: onClose }, 'Done'),
       ),
     );
-    const wrap = h('div', { class: 'screen dim' }, panel);
+    const wrap = modal(h('div', { class: 'screen dim' }, panel), panel, 'Settings');
     this.root.append(wrap);
+    panel.querySelector('.chip, .btn')?.focus({ preventScroll: true });
     return wrap;
   }
 
@@ -150,7 +180,7 @@ export class Screens {
     const touch = isTouch();
     const panel = h(
       'div',
-      { class: 'panel', role: 'dialog', 'aria-label': 'How to play' },
+      { class: 'panel' },
       h('h2', {}, 'How to play'),
       h('p', { class: 'sub' }, 'Move into position, then time and pick your shot as the ball arrives.'),
       h(
@@ -181,7 +211,8 @@ export class Screens {
             h('li', {}, h('kbd', {}, 'W A S D'), ' or ', h('kbd', {}, 'arrows'), ': move'),
             h('li', {}, h('kbd', {}, 'Space'), ': smart shot'),
             h('li', {}, h('kbd', {}, 'J'), ' dink, ', h('kbd', {}, 'K'), ' drive, ', h('kbd', {}, 'L'), ' lob'),
-            h('li', {}, 'Hold ', h('kbd', {}, 'A'), ' or ', h('kbd', {}, 'D'), ' while hitting to aim'),
+            h('li', {}, 'Hold ', h('kbd', {}, 'Q'), ' or ', h('kbd', {}, 'E'), ' while hitting to aim left or right'),
+            h('li', {}, h('kbd', {}, 'F'), ' fire your power when the meter is full'),
             h('li', {}, h('kbd', {}, 'T'), ' trash talk, then ', h('kbd', {}, '1'), '-', h('kbd', {}, '6'), ' to pick a line'),
             h('li', {}, h('kbd', {}, 'Esc'), ' pause, ', h('kbd', {}, 'M'), ' mute'),
           ),
@@ -194,7 +225,9 @@ export class Screens {
             'ul',
             {},
             h('li', {}, 'Get the ball inside the ring around your feet. It turns green when you can hit.'),
-            h('li', {}, 'You can swing a little early: your player waits and hits at the right moment.'),
+            h('li', {}, 'A yellow ring closes in as the ball arrives. Swing as it meets your ring for a ', h('b', {}, 'Perfect'), ' shot.'),
+            h('li', {}, 'Swing too early and your player holds the backswing, but the shot gets wobblier.'),
+            h('li', {}, h('b', {}, 'Smash:'), ' when the ring turns orange the ball is high. Tap, drive', touch ? '' : ' or Space', ' to hammer it down overhead.'),
             h('li', {}, 'Prefer not to steer? Turn on Auto-follow in Settings.'),
           ),
         ),
@@ -211,10 +244,22 @@ export class Screens {
             h('li', {}, 'Only the server scores. First to 11, win by 2.'),
           ),
         ),
+        h(
+          'section',
+          {},
+          h('h3', {}, 'Energy and powers'),
+          h(
+            'ul',
+            {},
+            h('li', {}, 'Every shot fills your energy bar, perfect shots fill it faster.'),
+            h('li', {}, h('b', {}, 'Rally fever:'), ' long rallies charge both players in big bursts.'),
+            h('li', {}, 'When the bar glows, tap the ', h('b', {}, 'power button'), touch ? '' : [' or press ', h('kbd', {}, 'F')], ' to use your character\u2019s power.'),
+          ),
+        ),
       ),
       h('div', { class: 'center-row' }, h('button', { class: 'btn', onclick: onClose }, 'Got it!')),
     );
-    const wrap = h('div', { class: 'screen dim' }, panel);
+    const wrap = modal(h('div', { class: 'screen dim' }, panel), panel, 'How to play');
     this.root.append(wrap);
     panel.querySelector('button.btn')?.focus();
     return wrap;
@@ -235,6 +280,7 @@ export class Screens {
         h('span', { class: 'badge' }, c.species === 'croc' ? 'Croc' : 'Gator'),
         h('div', { class: 'name' }, c.name),
         h('div', { class: 'role' }, c.title),
+        h('div', { class: 'power-line' }, icon(ICONS.bolt), powerFor(c.id).name),
         h(
           'div',
           { class: 'stats' },
@@ -298,15 +344,18 @@ export class Screens {
       ),
     );
     paint();
-    this.root.append(h('div', { class: 'screen dim' }, panel));
+    this.root.append(modal(h('div', { class: 'screen dim' }, panel), panel, 'Pick your player'));
+    panel.querySelector('.card.selected')?.focus({ preventScroll: true });
   }
 
   // ------------------------------------------------------------- HUD
 
-  showHud({ home, away, onPause, stickHint = false, onTaunt = null }) {
+  showHud({ home, away, onPause, stickHint = false, onTaunt = null, onPower = null }) {
     this.clear();
     const side = (cls, def) => {
       const score = h('span', { class: 'sb-score' }, '0');
+      const fill = h('i');
+      const energy = h('span', { class: 'sb-energy', title: `Energy for ${powerFor(def.id).name}` }, fill);
       const el = h(
         'div',
         { class: `sb-side ${cls}` },
@@ -314,9 +363,10 @@ export class Screens {
         h('span', { class: 'sb-name' }, def.name),
         h('span', { class: 'serve-dot', title: 'Serving' }),
         score,
+        energy,
       );
       el.style.background = def.species === 'croc' ? 'var(--crocs)' : 'var(--gators)';
-      return { el, score };
+      return { el, score, energy, fill, level: -1 };
     };
     const H = side('home', home);
     const A = side('away', away);
@@ -328,10 +378,50 @@ export class Screens {
     const taunt = onTaunt
       ? h('button', { class: 'icon-btn taunt-btn', 'aria-label': 'Trash talk', title: 'Trash talk (T)', onclick: onTaunt }, icon(ICONS.chat))
       : null;
-    const layer = h('div', { class: 'hud' }, board, h('div', { class: 'corner' }, pause), hint, ghost, taunt);
+    const myPower = powerFor(home.id);
+    const power = onPower
+      ? h(
+          'button',
+          { class: 'power-btn', 'aria-label': `Use power: ${myPower.name}`, title: `${myPower.name} (F)`, onclick: onPower, disabled: true },
+          icon(ICONS.bolt),
+          h('span', {}, myPower.name),
+          isTouch() ? null : h('kbd', {}, 'F'),
+        )
+      : null;
+    if (power) power.style.setProperty('--power', `#${myPower.color.toString(16).padStart(6, '0')}`);
+    const layer = h('div', { class: 'hud' }, board, h('div', { class: 'corner' }, pause), hint, ghost, taunt, power);
     if (ghost) setTimeout(() => ghost.classList.add('hide'), 6000);
     this.root.append(layer);
-    this.hud = { layer, H, A, call, hint, last: { [SIDE.HOME]: 0, [SIDE.AWAY]: 0 } };
+    this.hud = { layer, H, A, call, hint, power, last: { [SIDE.HOME]: 0, [SIDE.AWAY]: 0 } };
+  }
+
+  /** Energy bars on the scoreboard and the power button. Cheap to call every frame. */
+  updateEnergy(home, away) {
+    if (!this.hud) return;
+    for (const [s, p] of [
+      [this.hud.H, home],
+      [this.hud.A, away],
+    ]) {
+      const level = Math.round(p.energy * 100);
+      const full = p.powerReady;
+      const active = !!p.powerShot || !!p.boost;
+      if (level === s.level && full === s.full && active === s.active) continue;
+      s.level = level;
+      s.full = full;
+      s.active = active;
+      s.fill.style.width = `${level}%`;
+      s.energy.classList.toggle('full', full);
+      s.energy.classList.toggle('active', active);
+    }
+    const btn = this.hud.power;
+    if (btn) {
+      const ready = home.powerReady;
+      if (btn.disabled === ready) {
+        btn.disabled = !ready;
+        btn.classList.toggle('ready', ready);
+      }
+      btn.classList.toggle('armed', !!home.powerShot || !!home.boost);
+    }
   }
 
   /** Quick-chat menu. Returns the element so the caller can close it. */
@@ -411,7 +501,7 @@ export class Screens {
       { class: 'screen dim' },
       h(
         'div',
-        { class: 'panel', role: 'dialog', 'aria-label': 'Paused' },
+        { class: 'panel' },
         h('h2', {}, 'Timeout!'),
         h(
           'div',
@@ -425,6 +515,7 @@ export class Screens {
         h('div', { class: 'center-row' }, this.soundButton()),
       ),
     );
+    modal(wrap, wrap.querySelector('.panel'), 'Paused');
     this.root.append(wrap);
     wrap.querySelector('.btn')?.focus();
     return wrap;
@@ -442,7 +533,8 @@ export class Screens {
         { class: 'stat-grid' },
         h('div', {}, h('b', {}, String(stats.longestRally)), 'longest rally'),
         h('div', {}, h('b', {}, String(stats.homeWinners)), 'your winners'),
-        h('div', {}, h('b', {}, String(stats.dinks)), 'your dinks'),
+        h('div', {}, h('b', {}, String(stats.homePerfect || 0)), 'perfect shots'),
+        h('div', {}, h('b', {}, String(stats.smashes || 0)), 'smashes'),
       ),
       h(
         'div',
@@ -452,7 +544,7 @@ export class Screens {
         h('button', { class: 'btn ghost', onclick: onMenu }, 'Menu'),
       ),
     );
-    this.root.append(h('div', { class: 'screen dim' }, panel));
+    this.root.append(modal(h('div', { class: 'screen dim' }, panel), panel, 'Game over'));
     panel.querySelector('.btn')?.focus();
   }
 }

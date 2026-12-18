@@ -450,7 +450,7 @@ function buildLanterns(scene, updaters) {
     }
   }
   // Every bulb on every string is one instanced draw call.
-  const inst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshBasicMaterial(), bulbs.length);
+  const inst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.13, 7, 5), new THREE.MeshBasicMaterial(), bulbs.length);
   const col = new THREE.Color();
   bulbs.forEach((b, i) => inst.setColorAt(i, col.set(b.color)));
   scene.add(inst);

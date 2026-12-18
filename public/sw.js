@@ -1,9 +1,14 @@
 // Offline support. Pages are network-first so updates show up right away;
 // everything else (hashed JS, CSS, fonts, icons) is cache-first.
-const CACHE = 'croc-o-dinks-v1';
+// The build stamps BUILD and PRECACHE (see vite.config.js), so every deploy gets a
+// fresh cache and the previous one is cleared out on activate.
+const BUILD = '__BUILD__';
+const PRECACHE = ['__PRECACHE__'];
+const CACHE = `croc-o-dinks-${BUILD}`;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './manifest.webmanifest'])));
+  const files = PRECACHE[0] === '__PRECACHE__' ? ['./', './manifest.webmanifest'] : PRECACHE;
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(files)));
   self.skipWaiting();
 });
 
@@ -11,7 +16,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('croc-o-dinks-') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
