@@ -13,6 +13,7 @@ export const BALL = {
   RADIUS: 0.037,
   GRAVITY: 9.8,
   BOUNCE: 0.6, // vertical restitution on the court
+  SOFT_BOUNCE: 0.5, // first bounce of a Kitchen Magic dink
   FRICTION: 0.8, // horizontal speed kept after a bounce
   DRAG: 0.12, // gentle linear air drag (per second)
 };

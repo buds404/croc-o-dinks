@@ -76,6 +76,24 @@ export const ROSTER = [
     accent: 0xc9a46a,
     scale: 1.12,
   },
+  {
+    id: 'tatho',
+    name: 'Tatho Hangol',
+    species: 'croc',
+    team: 'Crocs',
+    title: 'The Wild Card',
+    blurb: 'Nobody knows what he will do next. Including Tatho.',
+    stats: { speed: 3, power: 3, control: 2, reach: 4 },
+    skin: 0xa8c43c,
+    skinDark: 0x7a9a2a,
+    belly: 0xfff0b0,
+    jersey: 0xff5fb8,
+    trim: 0x5ce1ff,
+    paddle: 0x9b5cff,
+    accessory: 'propeller',
+    accent: 0xffd23f,
+    googly: true, // huge mismatched wobbly eyes, buck teeth and a tongue out
+  },
 ];
 
 export function getCharacter(id) {
@@ -185,29 +203,48 @@ export function buildCharacter(def) {
     }
   }
 
-  // Big friendly eyes on bumps.
+  // Big friendly eyes on bumps. Goofy characters get huge mismatched googly eyes
+  // whose pupils rattle around as they move.
   const eyes = [];
+  const googly = !!def.googly;
   for (const sx of [-1, 1]) {
+    const k = googly ? (sx < 0 ? 1.55 : 1.25) : 1;
     const g = new THREE.Group();
-    g.position.set(sx * 0.15, 0.2, 0.1);
+    g.position.set(sx * (googly ? 0.17 : 0.15), googly ? 0.24 : 0.2, 0.1);
     head.add(g);
-    const bump = mesh(S(0.12), skin, { line: L });
+    g.scale.setScalar(k);
+    const bump = mesh(S(0.12), skin, { line: L / k });
     bump.scale.set(1, 0.85, 1);
     g.add(bump);
-    const eye = mesh(S(0.095), white);
+    const eye = mesh(S(0.095), white, { line: googly ? 0.01 : 0 });
     eye.position.set(sx * 0.01, 0.03, 0.06);
     g.add(eye);
-    const pupil = mesh(S(0.055, 12, 8), black, { shadow: false });
-    pupil.position.set(sx * 0.0, 0.035, 0.135);
+    const pupil = mesh(S(googly ? 0.04 : 0.055, 12, 8), black, { shadow: false });
+    const rest = new THREE.Vector3(googly ? sx * 0.025 : 0, googly ? (sx < 0 ? 0.0 : 0.06) : 0.035, googly ? 0.145 : 0.135);
+    pupil.position.copy(rest);
     g.add(pupil);
     const shine = mesh(S(0.018, 8, 6), white, { shadow: false });
     shine.position.set(sx * -0.02 + 0.02, 0.06, 0.18);
-    g.add(shine);
+    if (!googly) g.add(shine);
     const lid = mesh(S(0.1), skin);
     lid.scale.set(1.05, 0.12, 1.05);
     lid.position.set(sx * 0.01, 0.12, 0.06);
     g.add(lid);
-    eyes.push({ g, lid });
+    eyes.push({ g, lid, pupil: googly ? pupil : null, rest, wob: { x: 0, y: 0, vx: 0, vy: 0 } });
+  }
+  if (googly) {
+    // Two big buck teeth hanging off the upper jaw, and a tongue poking out the side.
+    for (const sx of [-1, 1]) {
+      const t = mesh(new THREE.BoxGeometry(0.06, 0.08, 0.03), white, { line: 0.008 });
+      t.position.set(sx * 0.035, -0.1, 0.8);
+      t.rotation.x = -0.15;
+      head.add(t);
+    }
+    const tongue = mesh(S(1, 12, 8), toon(0xff6f91), { line: 0.008 });
+    tongue.scale.set(0.06, 0.025, 0.14);
+    tongue.position.set(0.12, -0.02, 0.5);
+    tongue.rotation.set(0.5, 0.6, 0.3);
+    jaw.add(tongue);
   }
   // Cheeks.
   for (const sx of [-1, 1]) {
@@ -320,7 +357,7 @@ export function buildCharacter(def) {
   stripe.position.set(0, 0.16, 0);
   paddle.add(stripe);
 
-  addAccessory(def, head, body);
+  const extras = addAccessory(def, head, body);
 
   // Shadow blob so characters read on the court even without shadow maps.
   const blob = new THREE.Mesh(
@@ -334,9 +371,11 @@ export function buildCharacter(def) {
   const scale = def.scale || 1;
   body.scale.setScalar(scale);
 
-  bakeParts(root, [root, body, head, jaw, ...tail, ...legs, paddleArm, freeArm, paddle], [blob, ...eyes.map((e) => e.lid)]);
+  const keep = [blob, ...eyes.map((e) => e.lid), ...eyes.filter((e) => e.pupil).map((e) => e.pupil)];
+  if (extras.propeller) extras.propeller.traverse((o) => o.isMesh && keep.push(o));
+  bakeParts(root, [root, body, head, jaw, ...tail, ...legs, paddleArm, freeArm, paddle], keep);
 
-  return new CharacterRig(root, { body, head, jaw, eyes, tail, legs, paddleArm, freeArm, paddle, scale });
+  return new CharacterRig(root, { body, head, jaw, eyes, tail, legs, paddleArm, freeArm, paddle, scale, propeller: extras.propeller || null });
 }
 
 /**
@@ -401,10 +440,12 @@ function bakeParts(root, anchors, keep) {
 /** Free the per-character merged geometry when a character leaves the court. */
 export function disposeCharacter(rig) {
   rig.root.traverse((o) => o.userData.baked && o.geometry.dispose());
+  for (const m of rig.fadeMats || []) m.dispose();
 }
 
 function addAccessory(def, head, body) {
   const a = toon(def.accent);
+  const extras = {};
   switch (def.accessory) {
     case 'headband': {
       const band = mesh(new THREE.TorusGeometry(0.29, 0.045, 8, 24), a);
@@ -481,9 +522,46 @@ function addAccessory(def, head, body) {
       head.add(lure);
       break;
     }
+    case 'propeller': {
+      // A striped propeller beanie, a bit too small and tilted, with a spinning propeller.
+      const cap = new THREE.Group();
+      cap.position.set(0.04, 0.17, -0.02);
+      cap.rotation.z = -0.22;
+      head.add(cap);
+      const dome = mesh(new THREE.SphereGeometry(0.22, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), toon(def.jersey), { line: 0.012 });
+      cap.add(dome);
+      for (const [y, r] of [
+        [0.07, 0.205],
+        [0.15, 0.16],
+      ]) {
+        const stripe = mesh(new THREE.TorusGeometry(r, 0.018, 6, 22), toon(def.trim));
+        stripe.rotation.x = Math.PI / 2;
+        stripe.position.y = y;
+        cap.add(stripe);
+      }
+      const stalk = mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.1, 6), toon(0x333333));
+      stalk.position.y = 0.26;
+      cap.add(stalk);
+      const prop = new THREE.Group();
+      prop.position.y = 0.31;
+      cap.add(prop);
+      for (const [sx, c] of [
+        [-1, def.accent],
+        [1, 0xff4f4f],
+      ]) {
+        const blade = mesh(new THREE.BoxGeometry(0.2, 0.012, 0.06), toon(c), { shadow: false });
+        blade.position.x = sx * 0.11;
+        blade.rotation.x = sx * 0.3;
+        prop.add(blade);
+      }
+      prop.add(mesh(S(0.025, 8, 6), toon(0x333333), { shadow: false }));
+      extras.propeller = prop;
+      break;
+    }
     default:
       break;
   }
+  return extras;
 }
 
 // Arm poses for the paddle arm: shoulder rotation (x, y, z), paddle tilt in the hand,
@@ -504,6 +582,10 @@ const POSE_DIRS = {
   dinkBack: { hand: [-0.75, -0.6, 0.25], paddle: [-0.6, -0.1, 0.75], face: [0, 0.6, 0.8], tw: -0.15 },
   dinkHit: { hand: [-0.6, -0.6, 0.5], paddle: [-0.45, 0.05, 0.9], face: [0, 0.75, 0.65], tw: -0.03 },
   dinkFollow: { hand: [-0.15, -0.3, 0.95], paddle: [-0.05, 0.55, 0.82], face: [0, 0.85, 0.35], tw: 0.08 },
+  // Overhead smash: paddle dropped behind the head, reach up high, then snap down across the body.
+  smashBack: { hand: [-0.45, 0.85, -0.25], paddle: [-0.1, -0.45, -0.88], face: [0, 0.9, -0.3], tw: -0.5 },
+  smashHit: { hand: [-0.3, 0.92, 0.25], paddle: [-0.12, 0.85, 0.5], face: [0, -0.45, 1], tw: -0.1 },
+  smashFollow: { hand: [0.35, -0.45, 0.82], paddle: [0.5, -0.25, 0.83], face: [0.2, -0.9, 0.35], tw: 0.5 },
   serveBack: { hand: [-0.4, -0.6, -0.65], paddle: [-0.3, -0.35, -0.88], face: [0, -0.3, 1], tw: -0.3 },
   serveHit: { hand: [-0.35, -0.85, 0.35], paddle: [-0.2, -0.35, 0.9], face: [0, 0.55, 0.8], tw: 0 },
   serveFollow: { hand: [-0.3, 0.45, 0.85], paddle: [-0.2, 0.9, 0.4], face: [0, 0.3, 1], tw: 0.2 },
@@ -586,7 +668,8 @@ export class CharacterRig {
   strike(side, kind = 'drive', reachX = 0) {
     // Lean towards balls that are out wide (reachX: ball offset to the model's +x side).
     this.lean = Math.max(-0.32, Math.min(0.32, -reachX * 0.3));
-    const set = kind === 'serve' ? 'serve' : kind === 'dink' ? 'dink' : side > 0 ? 'fh' : 'bh';
+    const set = kind === 'serve' ? 'serve' : kind === 'dink' ? 'dink' : kind === 'smash' ? 'smash' : side > 0 ? 'fh' : 'bh';
+    if (kind === 'smash') this.jump = 0.4; // a little hop into the smash
     this.swing = { t: 0, set, from: copyPose(this.pose), fresh: this.windup < 0.3, whiff: kind === 'whiff' };
     this.windup = 0;
     this.windTarget = 0;
@@ -595,6 +678,32 @@ export class CharacterRig {
   /** Back-compat helper: a full swing with no backswing beforehand. */
   startSwing(side, kind = 'drive') {
     this.strike(side, kind);
+  }
+
+  /**
+   * Fades the whole character (1 = solid). Used so the near player never hides the ball.
+   * Materials are shared between characters, so the first fade gives this rig its own copies
+   * (the game does that when the match is set up, so shaders compile before play starts).
+   */
+  setFade(alpha) {
+    const a = Math.round(alpha * 50) / 50;
+    if (a === (this.fade ?? 1)) return;
+    this.fade = a;
+    if (!this.fadeMats) {
+      const copies = new Map();
+      this.root.traverse((o) => {
+        if (!o.isMesh || o.material.transparent) return; // the shadow blob is already see-through
+        if (!copies.has(o.material)) {
+          // Always transparent: flipping the flag later would compile a new shader mid-rally.
+          const c = o.material.clone();
+          c.transparent = true;
+          copies.set(o.material, c);
+        }
+        o.material = copies.get(o.material);
+      });
+      this.fadeMats = [...copies.values()];
+    }
+    for (const m of this.fadeMats) m.opacity = a;
   }
 
   setMood(mood, duration = 1.6) {
@@ -627,7 +736,8 @@ export class CharacterRig {
     // Backswing builds over ~0.25 s and holds until contact.
     const rate = this.windTarget > this.windup ? 4.5 : 3;
     this.windup += Math.sign(this.windTarget - this.windup) * Math.min(Math.abs(this.windTarget - this.windup), rate * dt);
-    const set = this.windKind === 'serve' ? 'serve' : this.windKind === 'dink' ? 'dink' : this.windSide > 0 ? 'fh' : 'bh';
+    const set =
+      this.windKind === 'serve' ? 'serve' : this.windKind === 'dink' ? 'dink' : this.windKind === 'smash' ? 'smash' : this.windSide > 0 ? 'fh' : 'bh';
     mixPose(POSES.ready, POSES[`${set}Back`], ease(this.windup), this.pose);
   }
 
@@ -666,6 +776,19 @@ export class CharacterRig {
       tail[i].rotation.x = 0.05;
     }
 
+    if (this.p.propeller) this.p.propeller.rotation.y += dt * (9 + this.speed * 7);
+    // Googly pupils: a little spring that gets knocked about by running and swings.
+    const jolt = (this.swing && this.swing.t < 0.06 ? 3 : 0) + run * 0.8;
+    for (const e of eyes) {
+      if (!e.pupil) continue;
+      const w = e.wob;
+      w.vx += (-w.x * 120 - w.vx * 6 + (Math.random() - 0.5) * jolt * 60) * dt;
+      w.vy += (-w.y * 120 - w.vy * 6 + (Math.random() - 0.5) * jolt * 60 - 2) * dt;
+      w.x = Math.max(-0.04, Math.min(0.04, w.x + w.vx * dt));
+      w.y = Math.max(-0.04, Math.min(0.04, w.y + w.vy * dt));
+      e.pupil.position.set(e.rest.x + w.x, e.rest.y + w.y, e.rest.z);
+    }
+
     this.blink -= dt;
     const closed = this.blink < 0.12;
     for (const e of eyes) {
@@ -680,6 +803,10 @@ export class CharacterRig {
     paddle.quaternion.copy(P.paddle);
     body.rotation.y = P.tw;
     body.rotation.z += this.lean;
+    if (this.jump > 0) {
+      this.jump = Math.max(0, this.jump - dt);
+      body.position.y += Math.sin(Math.PI * (1 - this.jump / 0.4)) * 0.22;
+    }
     this.lean *= Math.max(0, 1 - dt * 4);
 
     jaw.rotation.x = 0;

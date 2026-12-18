@@ -81,10 +81,30 @@ export function buildBallView(scene) {
 
   // Impact puffs on bounces and hits.
   const puffs = [];
+  const pool = [];
   const puffGeo = new THREE.RingGeometry(0.05, 0.1, 20);
+  // One pre-made puff so its shader is compiled with everything else at load time.
+  {
+    const m = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
+    m.visible = false;
+    scene.add(m);
+    pool.push(m);
+  }
+
+  const baseEmissive = ball.material.emissive.getHex();
 
   return {
     mesh: ball,
+    powered: false,
+    /** Power shots glow and leave a colored trail. null goes back to normal. */
+    setPower(color) {
+      this.powered = color !== null && color !== undefined;
+      trail.material.color.set(this.powered ? color : 0xffffff);
+      trail.material.size = this.powered ? 0.22 : 0.14;
+      trail.material.opacity = this.powered ? 0.85 : 0.6;
+      ball.material.emissive.set(this.powered ? color : baseEmissive);
+      ball.material.emissiveIntensity = this.powered ? 0.6 : 1;
+    },
     sync(b, dt, fast) {
       ball.position.set(b.p.x, b.p.y, b.p.z);
       ball.rotation.x += dt * 12;
@@ -121,11 +141,14 @@ export function buildBallView(scene) {
       marker.visible = false;
     },
     puff(x, y, z, color = 0xffffff, flat = true) {
-      const m = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
+      // Reuse puffs instead of creating and throwing away a mesh and material on every bounce.
+      const m = pool.pop() || new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
+      m.material.color.set(color);
       m.position.set(x, flat ? 0.02 : y, z);
-      if (flat) m.rotation.x = -Math.PI / 2;
-      scene.add(m);
-      puffs.push({ m, t: 0 });
+      m.rotation.set(flat ? -Math.PI / 2 : 0, 0, 0);
+      m.visible = true;
+      if (!m.parent) scene.add(m);
+      puffs.push({ m, t: 0, flat });
     },
     update(dt, camera) {
       for (let i = puffs.length - 1; i >= 0; i--) {
@@ -134,10 +157,10 @@ export function buildBallView(scene) {
         const k = p.t / 0.45;
         p.m.scale.setScalar(1 + k * 4);
         p.m.material.opacity = 0.9 * (1 - k);
-        if (p.m.rotation.x === 0 && camera) p.m.quaternion.copy(camera.quaternion);
+        if (!p.flat && camera) p.m.quaternion.copy(camera.quaternion); // face the camera
         if (k >= 1) {
-          scene.remove(p.m);
-          p.m.material.dispose();
+          p.m.visible = false;
+          pool.push(p.m);
           puffs.splice(i, 1);
         }
       }

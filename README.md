@@ -7,11 +7,12 @@ Plays on phones (touch and swipe) and on desktop (keyboard and mouse). Add it to
 ## Play
 
 - **Singles vs the computer**, with three levels: Rookie, Pro and Swamp King.
-- **Four players**, each with their own style and stats:
+- **Five players**, each with their own style, stats and power:
   - **Chompy** (croc): the all-rounder, quick on his feet
   - **Snapjaw Sal** (croc): the big hitter
   - **Gabby** (gator): the dink queen, all soft touch and control
   - **Big Boudreaux** (gator): the wall, slow but with huge reach
+  - **Tatho Hangol** (croc): the wild card, googly eyes, propeller beanie and a ball that wiggles
 - Pick a croc and you face a gator, and the other way round.
 - Games to 7 (quick) or 11.
 
@@ -25,11 +26,28 @@ You move your player, then pick and time the shot. On a touch screen, drag anywh
 | Gentle swipe up | `J` | Dink (soft, into the kitchen) |
 | Fast swipe up | `K` | Drive (hard and deep) |
 | Swipe down | `L` | Lob |
-| Swipe left or right | Hold `A` / `D` while hitting | Aim |
+| Swipe left or right | Hold `Q` / `E` while hitting | Aim |
+| Power button | `F` | Fire your power when the energy bar is full |
 
-On desktop you move with `W A S D` or the arrow keys. `T` opens trash talk (then `1`-`6` to pick a line), `Esc` pauses and `M` mutes.
+On desktop you move with `W A S D` or the arrow keys, and aim with `Q` / `E`, so you can run one way and hit the other. `T` opens trash talk (then `1`-`6` to pick a line), `Esc` pauses and `M` mutes.
 
-The ring around your feet turns green when the ball is in reach. You can swing a little early: your player holds the backswing and hits at the right moment. Swing far too early or late and the shot gets wobbly.
+The ring around your feet turns green when the ball is in reach. A yellow timing ring closes in on it as the ball arrives: swing when they meet for a **Perfect** shot. Swinging a little early still works (your player holds the backswing), but the shot gets wobblier the earlier or later you are.
+
+**Smash:** when the ring turns orange the ball is high enough to put away. Tap, drive or press `Space` and your player jumps into an overhead smash. Smashing from the back of the court is a gamble.
+
+### Energy and powers
+
+Every shot fills your energy bar (under your name on the scoreboard), perfect shots fill it faster, and losing a point gives you a little back. Long rallies set off **rally fever**, charging both players in big bursts. When the bar is full, hit the power button or `F`:
+
+| Player | Power |
+| --- | --- |
+| Chompy | **Zoomies**: runs super fast for a few seconds |
+| Snapjaw Sal | **Croc Rocket**: one blistering, dead-on drive |
+| Gabby | **Kitchen Magic**: a perfect dink that barely bounces |
+| Big Boudreaux | **The Wall**: huge reach for a few seconds |
+| Tatho Hangol | **Wiggle Ball**: a shot that wobbles all over the place |
+
+The computer uses its power too, more often on harder levels.
 
 ### Trash talk
 
@@ -37,7 +55,11 @@ Tap the chat button (or press `T`) for quick-chat taunts like "See you later, al
 
 ### Settings
 
-Volume, crowd sounds, an umpire voice that calls the score, how lively the crowd is, manual or auto-follow movement, opponent level, trash talk, the landing guide, and camera shake. Settings are saved in your browser.
+Volume, crowd sounds, an umpire voice that calls the score, how lively the crowd is, manual or auto-follow movement, opponent level, trash talk, the landing guide, camera shake and vibration. Settings are saved in your browser. If your system asks for reduced motion, camera shake starts off and menu animations are toned down.
+
+### Performance
+
+Phones and tablets render at a lower resolution cap with a smaller shadow map. If the frame rate still drops for a couple of seconds, the game lowers its resolution step by step and, as a last step, turns off shadows. Every shader is compiled while loading (hidden effects included), so nothing compiles mid-rally, and the picture stops redrawing while the game is paused.
 
 The umpire voice uses your device's built-in speech and only on-device voices, so nothing is sent anywhere.
 
@@ -65,12 +87,12 @@ Built with [Three.js](https://threejs.org) and [Vite](https://vite.dev). Every m
 ### Project layout
 
 ```
-src/game/      rules.js (scoring and faults), physics.js (ball flight), match.js (players, AI, rally flow)
+src/game/      rules.js (scoring and faults), physics.js (ball flight), match.js (players, AI, rally flow), powers.js (energy and powers)
 src/scene/     world (bayou, court, net), characters, crowd, ball, portraits
 src/ui/        menus, character select, HUD, results
 src/input.js   touch, mouse and keyboard
 src/audio.js   synthesized sound effects
-public/        PWA manifest, service worker, icons
+public/        PWA manifest, service worker (stamped with a per-build cache version), icons
 ```
 
 ## Deploy

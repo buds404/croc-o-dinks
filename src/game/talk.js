@@ -40,6 +40,11 @@ export const VOICES = {
     won: ['Nothin’ gets past the Wall.', 'Too slow? Never.', 'That’s a big gator move.'],
     lost: ['Well, I’ll be.', 'Huh. Didn’t see that one.'],
   },
+  tatho: {
+    reply: ['Hehe! You said a word!', 'My propeller says no.', 'I had a sandwich once. It was great.', 'Wait, which side am I on?'],
+    won: ['Wheee! Did I do that?', 'Tatho magic!', 'Boing!'],
+    lost: ['Oopsie daisy!', 'That was a warm-up. Probably.'],
+  },
 };
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];

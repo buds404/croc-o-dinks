@@ -66,6 +66,18 @@ export function stepBall(ball, dt, events) {
   const s = flight(ball.p, ball.v, dt);
   let { p, v } = s;
 
+  // Wiggle power shots: a sideways wobble on top of the normal flight,
+  // x(t) = A/w^2 (1 - cos wt), so the ball keeps returning to its line.
+  const wg = ball.wiggle;
+  if (wg) {
+    const k = wg.A / (wg.W * wg.W);
+    const t0 = wg.t;
+    const t1 = t0 + dt;
+    p.x += k * (Math.cos(wg.W * t0) - Math.cos(wg.W * t1));
+    v.x += (wg.A / wg.W) * (Math.sin(wg.W * t1) - Math.sin(wg.W * t0));
+    wg.t = t1;
+  }
+
   // Net: crossing the plane below the tape stops the ball dead on the hitter's side.
   if (!ball.netHit && Math.sign(prevZ) !== Math.sign(p.z) && prevZ !== 0) {
     const t = prevZ / (prevZ - p.z);
@@ -82,7 +94,11 @@ export function stepBall(ball, dt, events) {
   if (p.y <= BALL.RADIUS && v.y < 0) {
     p.y = BALL.RADIUS;
     const speed = -v.y;
-    v.y = speed > 0.6 ? speed * BALL.BOUNCE : 0;
+    // A "soft" ball (the Kitchen Magic power) dies on its first bounce.
+    const restitution = ball.soft ? BALL.SOFT_BOUNCE : BALL.BOUNCE;
+    v.y = speed > 0.6 ? speed * restitution : 0;
+    ball.soft = false;
+    ball.wiggle = null;
     v.x *= BALL.FRICTION;
     v.z *= BALL.FRICTION;
     if (speed > 0.6 || !ball.resting) events.push({ type: 'bounce', x: p.x, z: p.z, speed });
@@ -98,7 +114,14 @@ export function stepBall(ball, dt, events) {
  * Returns [{ t, p, v, bounces }] spaced `dt` apart.
  */
 export function predictPath(ball, duration = 3, dt = 1 / 60) {
-  const sim = { p: { ...ball.p }, v: { ...ball.v }, netHit: ball.netHit, resting: false };
+  const sim = {
+    p: { ...ball.p },
+    v: { ...ball.v },
+    netHit: ball.netHit,
+    resting: false,
+    soft: !!ball.soft,
+    wiggle: ball.wiggle ? { ...ball.wiggle } : null,
+  };
   const out = [];
   let bounces = 0;
   const events = [];
